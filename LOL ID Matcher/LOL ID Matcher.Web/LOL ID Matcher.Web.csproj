@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- Pas d'espace dans le nom d'assembly : contourne un bug du SDK .NET 10 (static web assets) -->
+    <AssemblyName>LOL_ID_Matcher.Web</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LOL ID Matcher.Shared\LOL ID Matcher.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

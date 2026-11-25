@@ -1,0 +1,194 @@
+.card-panel {
+    background: #fff;
+    border: 1px solid #e2e2e2;
+    border-radius: 10px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.panel-title {
+    font-size: 1.15rem;
+    font-weight: 600;
+    margin-bottom: 1rem;
+}
+
+.player-form {
+    display: grid;
+    grid-template-columns: 2fr 1fr 0.9fr 2fr auto;
+    gap: 0.75rem;
+    align-items: end;
+}
+
+.field label {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #555;
+    margin-bottom: 0.25rem;
+}
+
+.field-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+@media (max-width: 800px) {
+    .player-form {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .field-name, .field-discord, .field-actions {
+        grid-column: 1 / -1;
+    }
+}
+
+.btn-gold {
+    background: #c89b3c;
+    border-color: #b8892c;
+    color: #fff;
+    font-weight: 600;
+}
+
+    .btn-gold:hover {
+        background: #b8892c;
+        color: #fff;
+    }
+
+.btn-opgg {
+    background: #5383e8;
+    border-color: #5383e8;
+    color: #fff;
+    font-weight: 600;
+}
+
+    .btn-opgg:hover {
+        background: #3f6fd6;
+        color: #fff;
+    }
+
+.list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+
+.search {
+    max-width: 360px;
+}
+
+.count {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.5rem;
+    font-size: 0.8rem;
+    border-radius: 999px;
+    background: #f0e6d2;
+    color: #785a28;
+    vertical-align: middle;
+}
+
+.empty {
+    color: #777;
+    margin: 0.5rem 0;
+}
+
+.player-table {
+    margin-bottom: 0;
+}
+
+    .player-table tr.editing td {
+        background: #fff8e6;
+    }
+
+.game-name {
+    font-weight: 600;
+}
+
+.tag {
+    color: #888;
+    margin-left: 0.1rem;
+}
+
+.region {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+    background: #eef1f6;
+    color: #44516b;
+}
+
+.actions {
+    white-space: nowrap;
+}
+
+    .actions .btn {
+        margin-left: 0.25rem;
+    }
+
+.confirm-text {
+    font-size: 0.85rem;
+    color: #b02a37;
+    margin-right: 0.25rem;
+}
+
+.riot-key-bar {
+    border-radius: 10px;
+    padding: 0.6rem 1rem;
+    margin-bottom: 1.5rem;
+    font-size: 0.9rem;
+    border: 1px solid;
+}
+
+    .riot-key-bar.on {
+        background: #eef8f0;
+        border-color: #b9dfc1;
+        color: #1e5c2c;
+    }
+
+    .riot-key-bar.off {
+        background: #fff8e6;
+        border-color: #f0d9a0;
+        color: #6b5314;
+    }
+
+.riot-key-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.masked-key {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    opacity: 0.75;
+}
+
+.riot-key-form {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+}
+
+    .riot-key-form .form-control {
+        max-width: 480px;
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+    }
+
+.riot-key-help {
+    margin: 0.4rem 0 0;
+    font-size: 0.8rem;
+    opacity: 0.85;
+}
+
+.verified {
+    margin-left: 0.35rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #1f8a3b;
+}

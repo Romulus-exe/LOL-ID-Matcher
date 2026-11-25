@@ -1,0 +1,72 @@
+# Compile l'application Windows sur une machine Windows de GitHub.
+#
+# - Lancement manuel (onglet Actions > "Release Windows" > Run workflow) :
+#   le zip est téléchargeable dans les "Artifacts" du run.
+# - Push d'un tag "v1.2.0" : crée en plus une Release GitHub avec le zip attaché.
+
+name: Release Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # nécessaire pour créer la Release GitHub
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    env:
+      PROJECT_DIR: LOL ID Matcher/LOL ID Matcher
+      TFM: net10.0-windows10.0.19041.0
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Installer le workload MAUI
+        run: dotnet workload install maui
+
+      - name: Calculer la version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart("v")
+          } else {
+            $v = "0.0.${{ github.run_number }}"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publier
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: >
+          dotnet publish "LOL ID Matcher.csproj"
+          -f ${{ env.TFM }}
+          -c Release
+          -p:ApplicationDisplayVersion=${{ steps.version.outputs.version }}
+          -p:ApplicationVersion=${{ github.run_number }}
+
+      - name: Zipper
+        shell: pwsh
+        run: |
+          $publish = Join-Path "${{ env.PROJECT_DIR }}" "bin/Release/${{ env.TFM }}/win-x64/publish"
+          Compress-Archive -Path "$publish/*" -DestinationPath "LOL-ID-Matcher-${{ steps.version.outputs.version }}-win-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LOL-ID-Matcher-${{ steps.version.outputs.version }}-win-x64
+          path: LOL-ID-Matcher-*-win-x64.zip
+
+      - name: Créer la Release GitHub
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: LOL-ID-Matcher-*-win-x64.zip
+          generate_release_notes: true

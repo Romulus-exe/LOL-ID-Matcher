@@ -1,0 +1,414 @@
+﻿@page "/"
+@inject IPlayerStore Store
+@inject IRiotAccountService Riot
+
+<PageTitle>LOL ID Matcher</PageTitle>
+
+<section class="riot-key-bar @(Riot.HasApiKey ? "on" : "off")">
+    <div class="riot-key-status">
+        @if (Riot.HasApiKey)
+        {
+            <span>✓ Vérification Riot activée <span class="masked-key">(@Riot.MaskedApiKey)</span></span>
+        }
+        else
+        {
+            <span>Vérification Riot désactivée : les Riot ID sont enregistrés sans contrôle.</span>
+        }
+        <button type="button" class="btn btn-sm btn-link" @onclick="ToggleKeyPanel">
+            @(showKeyPanel ? "Fermer" : Riot.HasApiKey ? "Changer la clé" : "Ajouter une clé API")
+        </button>
+    </div>
+
+    @if (showKeyPanel)
+    {
+        <form class="riot-key-form" @onsubmit="SaveApiKeyAsync">
+            <input type="password" class="form-control" placeholder="RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                   autocomplete="off" @bind="apiKeyInput" @bind:event="oninput" />
+            <button type="submit" class="btn btn-sm btn-gold" disabled="@isSavingKey">
+                @(isSavingKey ? "Vérification…" : "Enregistrer")
+            </button>
+            @if (Riot.HasApiKey)
+            {
+                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@isSavingKey" @onclick="RemoveApiKeyAsync">Retirer</button>
+            }
+        </form>
+        <p class="riot-key-help">
+            Clé à récupérer sur <a href="https://developer.riotgames.com" target="_blank" rel="noopener noreferrer">developer.riotgames.com</a>.
+            Une clé de développement expire au bout de 24 h. Elle est stockée uniquement sur cet ordinateur.
+        </p>
+    }
+
+    @if (keyMessage is not null)
+    {
+        <div class="alert @keyMessageClass py-2 mt-2 mb-0">@keyMessage</div>
+    }
+</section>
+
+<section class="card-panel">
+    <h1 class="panel-title">@(editingId is null ? "Ajouter un joueur" : "Modifier le joueur")</h1>
+
+    <form class="player-form" @onsubmit="SaveAsync">
+        <div class="field field-name">
+            <label for="gameName">Pseudo Riot</label>
+            <input id="gameName" class="form-control" placeholder="Pseudo (ou Pseudo#TAG)"
+                   @bind="formGameName" @bind:event="oninput" @bind:after="SplitRiotIdIfPasted" />
+        </div>
+        <div class="field field-tag">
+            <label for="tagLine">Tag</label>
+            <div class="input-group">
+                <span class="input-group-text">#</span>
+                <input id="tagLine" class="form-control" placeholder="EUW" maxlength="5"
+                       @bind="formTagLine" @bind:event="oninput" />
+            </div>
+        </div>
+        <div class="field field-region">
+            <label for="region">Région</label>
+            <select id="region" class="form-select" @bind="formRegion">
+                @foreach (var region in OpGg.Regions)
+                {
+                    <option value="@region.Code">@region.Label</option>
+                }
+            </select>
+        </div>
+        <div class="field field-discord">
+            <label for="discord">Pseudo Discord</label>
+            <input id="discord" class="form-control" placeholder="pseudo_discord"
+                   @bind="formDiscord" @bind:event="oninput" />
+        </div>
+        <div class="field field-actions">
+            <button type="submit" class="btn btn-gold" disabled="@isSaving">
+                @(isSaving ? "Vérification…" : editingId is null ? "Ajouter" : "Enregistrer")
+            </button>
+            @if (editingId is not null)
+            {
+                <button type="button" class="btn btn-outline-secondary" @onclick="CancelEdit">Annuler</button>
+            }
+        </div>
+    </form>
+
+    @if (errorMessage is not null)
+    {
+        <div class="alert alert-danger mt-3 mb-0">@errorMessage</div>
+    }
+    @if (warningMessage is not null)
+    {
+        <div class="alert alert-warning mt-3 mb-0">@warningMessage</div>
+    }
+</section>
+
+<section class="card-panel">
+    <div class="list-header">
+        <h2 class="panel-title mb-0">Joueurs <span class="count">@players.Count</span></h2>
+        <input type="search" class="form-control search" placeholder="Rechercher un pseudo Riot ou Discord…"
+               @bind="search" @bind:event="oninput" />
+    </div>
+
+    @if (!loaded)
+    {
+        <p class="empty">Chargement…</p>
+    }
+    else if (players.Count == 0)
+    {
+        <p class="empty">Aucun joueur pour l'instant. Ajoute un Riot ID ci-dessus.</p>
+    }
+    else if (!Filtered.Any())
+    {
+        <p class="empty">Aucun résultat pour « @search ».</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table align-middle player-table">
+                <thead>
+                    <tr>
+                        <th>Riot ID</th>
+                        <th>Discord</th>
+                        <th>Région</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in Filtered)
+                    {
+                        <tr class="@(p.Id == editingId ? "editing" : null)">
+                            <td>
+                                <span class="game-name">@p.GameName</span><span class="tag">#@p.TagLine</span>
+                                @if (p.Puuid is not null)
+                                {
+                                    <span class="verified" title="Compte vérifié auprès de Riot">✓</span>
+                                }
+                            </td>
+                            <td>@(string.IsNullOrWhiteSpace(p.Discord) ? "—" : p.Discord)</td>
+                            <td><span class="region">@p.Region.ToUpperInvariant()</span></td>
+                            <td class="text-end actions">
+                                @if (p.Id == confirmDeleteId)
+                                {
+                                    <span class="confirm-text">Supprimer ?</span>
+                                    <button class="btn btn-sm btn-danger" @onclick="() => DeleteAsync(p.Id)">Oui</button>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => confirmDeleteId = null">Non</button>
+                                }
+                                else
+                                {
+                                    <a class="btn btn-sm btn-opgg" href="@OpGg.GetProfileUrl(p)" target="_blank" rel="noopener noreferrer">OP.GG</a>
+                                    <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(p)">Éditer</button>
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => confirmDeleteId = p.Id">Supprimer</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private List<PlayerLink> players = new();
+    private bool loaded;
+    private string search = "";
+
+    private Guid? editingId;
+    private Guid? confirmDeleteId;
+    private string formGameName = "";
+    private string formTagLine = "";
+    private string formDiscord = "";
+    private string formRegion = "euw";
+    private string? errorMessage;
+    private string? warningMessage;
+    private bool isSaving;
+
+    private bool showKeyPanel;
+    private bool isSavingKey;
+    private string apiKeyInput = "";
+    private string? keyMessage;
+    private string keyMessageClass = "alert-success";
+
+    private IEnumerable<PlayerLink> Filtered
+    {
+        get
+        {
+            var term = search.Trim();
+            var query = string.IsNullOrEmpty(term)
+                ? players
+                : players.Where(p =>
+                    p.RiotId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    p.Discord.Contains(term, StringComparison.OrdinalIgnoreCase));
+            return query.OrderBy(p => p.GameName, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadAsync();
+        loaded = true;
+    }
+
+    private async Task ReloadAsync() => players = await Store.GetAllAsync();
+
+    // Permet de coller directement "Pseudo#TAG" dans le champ pseudo.
+    private void SplitRiotIdIfPasted()
+    {
+        var index = formGameName.IndexOf('#');
+        if (index < 0)
+            return;
+
+        var tag = formGameName[(index + 1)..].Trim();
+        formGameName = formGameName[..index];
+        if (tag.Length > 0)
+            formTagLine = tag.Length > 5 ? tag[..5] : tag;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (isSaving)
+            return;
+
+        errorMessage = null;
+        warningMessage = null;
+        var gameName = formGameName.Trim();
+        var tagLine = formTagLine.Trim().TrimStart('#');
+        var discord = formDiscord.Trim();
+
+        if (gameName.Length == 0 || tagLine.Length == 0)
+        {
+            errorMessage = "Le pseudo Riot et le tag sont obligatoires (ex. : Pseudo#EUW).";
+            return;
+        }
+
+        var existing = editingId is { } id ? players.First(p => p.Id == id) : null;
+        string? puuid = existing?.Puuid;
+
+        // Vérification auprès de Riot, sauf si on modifie un joueur déjà vérifié sans toucher à son Riot ID.
+        var riotIdUnchanged = existing is not null &&
+            string.Equals(existing.GameName, gameName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(existing.TagLine, tagLine, StringComparison.OrdinalIgnoreCase);
+
+        if (!(riotIdUnchanged && existing!.Puuid is not null))
+        {
+            isSaving = true;
+            try
+            {
+                var lookup = await Riot.LookupAsync(gameName, tagLine);
+                switch (lookup.Status)
+                {
+                    case RiotLookupStatus.Found:
+                        // On reprend l'orthographe exacte renvoyée par Riot (majuscules, accents).
+                        gameName = lookup.GameName!;
+                        tagLine = lookup.TagLine!;
+                        puuid = lookup.Puuid;
+                        break;
+                    case RiotLookupStatus.NotFound:
+                        errorMessage = $"Le compte {gameName}#{tagLine} n'existe pas chez Riot. Vérifie le pseudo et le tag.";
+                        return;
+                    case RiotLookupStatus.NoApiKey:
+                        puuid = riotIdUnchanged ? puuid : null;
+                        break;
+                    default:
+                        puuid = riotIdUnchanged ? puuid : null;
+                        warningMessage = DescribeLookupFailure(lookup.Status) + " Le joueur a été enregistré sans vérification.";
+                        break;
+                }
+            }
+            finally
+            {
+                isSaving = false;
+            }
+        }
+
+        var duplicate = players.FirstOrDefault(p =>
+            p.Id != editingId &&
+            ((puuid is not null && p.Puuid == puuid) ||
+             (string.Equals(p.GameName, gameName, StringComparison.OrdinalIgnoreCase) &&
+              string.Equals(p.TagLine, tagLine, StringComparison.OrdinalIgnoreCase))));
+        if (duplicate is not null)
+        {
+            errorMessage = $"{duplicate.RiotId} existe déjà dans la liste.";
+            warningMessage = null;
+            return;
+        }
+
+        var player = new PlayerLink
+        {
+            GameName = gameName,
+            TagLine = tagLine,
+            Discord = discord,
+            Region = formRegion,
+            Puuid = puuid,
+        };
+
+        if (existing is not null)
+        {
+            player.Id = existing.Id;
+            player.CreatedAt = existing.CreatedAt;
+            await Store.UpdateAsync(player);
+        }
+        else
+        {
+            await Store.AddAsync(player);
+        }
+
+        var warning = warningMessage;
+        ResetForm();
+        warningMessage = warning;
+        await ReloadAsync();
+    }
+
+    private static string DescribeLookupFailure(RiotLookupStatus status) => status switch
+    {
+        RiotLookupStatus.InvalidApiKey => "La clé API Riot est refusée (expirée ?). Mets-la à jour en haut de la page.",
+        RiotLookupStatus.RateLimited => "Trop de requêtes envoyées à Riot, réessaie dans une minute.",
+        _ => "Impossible de joindre l'API Riot.",
+    };
+
+    private void ToggleKeyPanel()
+    {
+        showKeyPanel = !showKeyPanel;
+        apiKeyInput = "";
+        keyMessage = null;
+    }
+
+    private async Task SaveApiKeyAsync()
+    {
+        if (isSavingKey)
+            return;
+        if (string.IsNullOrWhiteSpace(apiKeyInput))
+        {
+            ShowKeyMessage("Colle ta clé API avant d'enregistrer.", "alert-danger");
+            return;
+        }
+
+        isSavingKey = true;
+        try
+        {
+            var result = await Riot.SetApiKeyAsync(apiKeyInput);
+            switch (result)
+            {
+                case RiotKeyCheck.Valid:
+                    ShowKeyMessage("Clé API valide et enregistrée.", "alert-success");
+                    showKeyPanel = false;
+                    apiKeyInput = "";
+                    break;
+                case RiotKeyCheck.Invalid:
+                    ShowKeyMessage("Riot refuse cette clé (invalide ou expirée). Elle n'a pas été enregistrée.", "alert-danger");
+                    break;
+                case RiotKeyCheck.SavedUnverified:
+                    ShowKeyMessage("Clé enregistrée, mais l'API Riot n'a pas pu être jointe pour la vérifier.", "alert-warning");
+                    showKeyPanel = false;
+                    apiKeyInput = "";
+                    break;
+            }
+        }
+        finally
+        {
+            isSavingKey = false;
+        }
+    }
+
+    private async Task RemoveApiKeyAsync()
+    {
+        await Riot.SetApiKeyAsync(null);
+        showKeyPanel = false;
+        apiKeyInput = "";
+        ShowKeyMessage("Clé API retirée : les Riot ID ne sont plus vérifiés.", "alert-secondary");
+    }
+
+    private void ShowKeyMessage(string message, string cssClass)
+    {
+        keyMessage = message;
+        keyMessageClass = cssClass;
+    }
+
+    private void StartEdit(PlayerLink p)
+    {
+        confirmDeleteId = null;
+        errorMessage = null;
+        warningMessage = null;
+        editingId = p.Id;
+        formGameName = p.GameName;
+        formTagLine = p.TagLine;
+        formDiscord = p.Discord;
+        formRegion = p.Region;
+    }
+
+    private void CancelEdit() => ResetForm();
+
+    private async Task DeleteAsync(Guid id)
+    {
+        await Store.DeleteAsync(id);
+        confirmDeleteId = null;
+        if (editingId == id)
+            ResetForm();
+        await ReloadAsync();
+    }
+
+    private void ResetForm()
+    {
+        editingId = null;
+        errorMessage = null;
+        warningMessage = null;
+        formGameName = "";
+        formTagLine = "";
+        formDiscord = "";
+        // On garde la dernière région choisie pour enchaîner les ajouts.
+    }
+}
