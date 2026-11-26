@@ -1,20 +1,328 @@
+/* =====================================================================
+   Thème inspiré du client League of Legends
+   - Polices : Cinzel (≈ Beaufort, titres) et Source Sans 3 (≈ Spiegel, texte).
+     Si les polices Riot sont installées sur le PC, elles sont utilisées en priorité.
+   - Couleurs : bleu nuit, or (#C8AA6E / #C89B3C / #785A28) et turquoise (#0AC8B9).
+   ===================================================================== */
+
+@font-face {
+    font-family: "Cinzel";
+    src: url("fonts/Cinzel.ttf") format("truetype");
+    font-weight: 400 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Source Sans 3";
+    src: url("fonts/SourceSans3.ttf") format("truetype");
+    font-weight: 200 900;
+    font-display: swap;
+}
+
+:root {
+    --lol-font-display: "Beaufort for LOL", "Cinzel", Georgia, serif;
+    --lol-font-body: "Spiegel", "Source Sans 3", "Segoe UI", Helvetica, Arial, sans-serif;
+
+    --lol-gold-1: #f0e6d2;
+    --lol-gold-2: #c8aa6e;
+    --lol-gold-3: #c89b3c;
+    --lol-gold-4: #785a28;
+    --lol-gold-5: #463714;
+    --lol-blue-1: #cdfafa;
+    --lol-blue-2: #0ac8b9;
+    --lol-blue-3: #0397ab;
+    --lol-blue-4: #005a82;
+    --lol-blue-5: #0a323c;
+    --lol-navy-1: #010a13;
+    --lol-navy-2: #0a1428;
+    --lol-navy-3: #091428;
+    --lol-grey-1: #a09b8c;
+    --lol-grey-2: #5b5a56;
+    --lol-grey-3: #3c3c41;
+    --lol-grey-4: #1e2328;
+    --lol-red: #be1e37;
+
+    --bs-font-sans-serif: var(--lol-font-body);
+    --bs-border-radius: 2px;
+    --bs-border-radius-sm: 2px;
+    --bs-border-radius-lg: 3px;
+}
+
+/* ---------- Thème sombre : le client LoL ---------- */
+[data-bs-theme=dark] {
+    color-scheme: dark;
+    --bs-body-bg: #0a1428;
+    --bs-body-bg-rgb: 10, 20, 40;
+    --bs-body-color: #f0e6d2;
+    --bs-body-color-rgb: 240, 230, 210;
+    --bs-emphasis-color: #f0e6d2;
+    --bs-heading-color: #c8aa6e;
+    --bs-secondary-color: #a09b8c;
+    --bs-secondary-bg: #1e2328;
+    --bs-tertiary-bg: #010a13;
+    --bs-tertiary-bg-rgb: 1, 10, 19;
+    --bs-border-color: #463714;
+    --bs-link-color: #0ac8b9;
+    --bs-link-color-rgb: 10, 200, 185;
+    --bs-link-hover-color: #cdfafa;
+    --bs-link-hover-color-rgb: 205, 250, 250;
+
+    --bs-success: #0ac8b9;
+    --bs-success-rgb: 10, 200, 185;
+    --bs-success-text-emphasis: #0ac8b9;
+    --bs-success-bg-subtle: #0a323c;
+    --bs-success-border-subtle: #005a82;
+
+    --bs-warning-text-emphasis: #c8aa6e;
+    --bs-warning-bg-subtle: #1e1a10;
+    --bs-warning-border-subtle: #785a28;
+
+    --bs-danger-text-emphasis: #ff8a9a;
+    --bs-danger-bg-subtle: #2a0b12;
+    --bs-danger-border-subtle: #7a1426;
+
+    --bs-secondary-text-emphasis: #a09b8c;
+    --bs-secondary-bg-subtle: #1e2328;
+    --bs-secondary-border-subtle: #3c3c41;
+
+    --lol-accent: #c8aa6e;
+    --lol-accent-strong: #f0e6d2;
+    --lol-btn-bg: #1e2328;
+    --lol-btn-bg-hover: #1e282d;
+    --lol-input-bg: #010a13;
+}
+
+/* ---------- Thème clair : parchemin et or ---------- */
+[data-bs-theme=light] {
+    --bs-body-bg: #fbf8f1;
+    --bs-body-bg-rgb: 251, 248, 241;
+    --bs-body-color: #1e2328;
+    --bs-body-color-rgb: 30, 35, 40;
+    --bs-emphasis-color: #010a13;
+    --bs-heading-color: #785a28;
+    --bs-secondary-color: #6b675e;
+    --bs-secondary-bg: #efe8d8;
+    --bs-tertiary-bg: #ece4d2;
+    --bs-tertiary-bg-rgb: 236, 228, 210;
+    --bs-border-color: #d9c9a3;
+    --bs-link-color: #005a82;
+    --bs-link-color-rgb: 0, 90, 130;
+    --bs-link-hover-color: #0397ab;
+    --bs-link-hover-color-rgb: 3, 151, 171;
+
+    --bs-success: #007a70;
+    --bs-success-rgb: 0, 122, 112;
+    --bs-success-text-emphasis: #005a54;
+    --bs-success-bg-subtle: #dcf3f0;
+    --bs-success-border-subtle: #8fd3cc;
+
+    --bs-warning-text-emphasis: #5c4316;
+    --bs-warning-bg-subtle: #f6ecd2;
+    --bs-warning-border-subtle: #d9bf86;
+
+    --lol-accent: #785a28;
+    --lol-accent-strong: #463714;
+    --lol-btn-bg: #fbf8f1;
+    --lol-btn-bg-hover: #f3ead6;
+    --lol-input-bg: #fffdf8;
+}
+
 html, body {
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-    --maui-status-bar-safe-area-background: rgb(3, 23, 62);
+    font-family: var(--lol-font-body);
+    --maui-status-bar-safe-area-background: #010a13;
+}
+
+body {
+    background-color: var(--bs-tertiary-bg);
+    font-size: 1rem;
+    letter-spacing: 0.01em;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: var(--lol-font-display);
 }
 
 a, .btn-link {
-    color: #006bb7;
+    color: var(--bs-link-color);
 }
 
-.btn-primary {
-    color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
+.icon {
+    vertical-align: -0.15em;
 }
 
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
+/* ---------- Champs de saisie ---------- */
+
+.form-control, .form-select, .input-group-text {
+    background-color: var(--lol-input-bg);
+    border-color: var(--bs-border-color);
+}
+
+[data-bs-theme=dark] .form-control,
+[data-bs-theme=dark] .form-select {
+    border-color: #3c3c41;
+}
+
+.form-control::placeholder {
+    color: var(--bs-secondary-color);
+    opacity: 0.7;
+}
+
+.form-control:focus, .form-select:focus,
+.btn:focus-visible, .form-check-input:focus {
+    border-color: var(--lol-accent);
+    box-shadow: 0 0 0 0.15rem rgba(200, 170, 110, 0.35);
+}
+
+.form-check-input {
+    background-color: var(--lol-input-bg);
+    border-color: var(--lol-accent);
+}
+
+    .form-check-input:checked {
+        background-color: var(--lol-gold-3);
+        border-color: var(--lol-gold-3);
+    }
+
+/* ---------- Boutons façon client LoL ---------- */
+
+/* Tous les boutons en Cinzel capitales, comme dans le client (sauf les liens). */
+.btn {
+    font-family: var(--lol-font-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.btn-sm {
+    font-size: 0.78rem;
+}
+
+.btn-link {
+    font-family: var(--lol-font-body);
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+/* Bouton principal : fond sombre, bordure or, texte en capitales */
+.btn-gold {
+    --bs-btn-color: var(--lol-accent);
+    --bs-btn-bg: var(--lol-btn-bg);
+    --bs-btn-border-color: var(--lol-gold-2);
+    --bs-btn-hover-color: var(--lol-accent-strong);
+    --bs-btn-hover-bg: var(--lol-btn-bg-hover);
+    --bs-btn-hover-border-color: var(--lol-gold-1);
+    --bs-btn-active-color: var(--lol-accent-strong);
+    --bs-btn-active-bg: var(--lol-btn-bg-hover);
+    --bs-btn-active-border-color: var(--lol-gold-3);
+    --bs-btn-disabled-color: var(--lol-grey-1);
+    --bs-btn-disabled-bg: var(--lol-btn-bg);
+    --bs-btn-disabled-border-color: var(--lol-grey-2);
+    font-family: var(--lol-font-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border-width: 2px;
+}
+
+    .btn-gold:hover {
+        box-shadow: 0 0 10px rgba(200, 170, 110, 0.35);
+    }
+
+/* Bouton OP.GG : turquoise façon « Jouer » */
+.btn-opgg {
+    --bs-btn-color: var(--lol-blue-1);
+    --bs-btn-bg: var(--lol-blue-5);
+    --bs-btn-border-color: var(--lol-blue-2);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--lol-blue-4);
+    --bs-btn-hover-border-color: var(--lol-blue-1);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--lol-blue-4);
+    --bs-btn-active-border-color: var(--lol-blue-1);
+    font-family: var(--lol-font-display);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+    .btn-opgg:hover {
+        box-shadow: 0 0 10px rgba(10, 200, 185, 0.4);
+    }
+
+.btn-outline-secondary {
+    --bs-btn-color: var(--lol-accent);
+    --bs-btn-border-color: var(--bs-border-color);
+    --bs-btn-hover-color: var(--lol-accent-strong);
+    --bs-btn-hover-bg: var(--lol-btn-bg-hover);
+    --bs-btn-hover-border-color: var(--lol-gold-2);
+    --bs-btn-active-color: var(--lol-accent-strong);
+    --bs-btn-active-bg: var(--lol-btn-bg-hover);
+    --bs-btn-active-border-color: var(--lol-gold-2);
+    --bs-btn-disabled-color: var(--bs-secondary-color);
+    --bs-btn-disabled-border-color: var(--bs-border-color);
+}
+
+.btn-outline-primary {
+    --bs-btn-color: var(--bs-link-color);
+    --bs-btn-border-color: var(--lol-blue-3);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--lol-blue-4);
+    --bs-btn-hover-border-color: var(--lol-blue-2);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--lol-blue-4);
+    --bs-btn-active-border-color: var(--lol-blue-2);
+}
+
+.btn-outline-danger {
+    --bs-btn-color: #e84057;
+    --bs-btn-border-color: #9b1b30;
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--lol-red);
+    --bs-btn-hover-border-color: #e84057;
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--lol-red);
+    --bs-btn-active-border-color: #e84057;
+}
+
+.btn-danger {
+    --bs-btn-bg: var(--lol-red);
+    --bs-btn-border-color: #e84057;
+    --bs-btn-hover-bg: #9b1b30;
+    --bs-btn-hover-border-color: #e84057;
+}
+
+/* ---------- Tableaux et alertes ---------- */
+
+.table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--bs-body-color);
+    --bs-table-border-color: var(--bs-border-color);
+}
+
+    .table > thead th {
+        font-family: var(--lol-font-display);
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--bs-secondary-color);
+        border-bottom-color: var(--lol-accent);
+    }
+
+.alert {
+    border-radius: 2px;
+}
+
+.alert-success {
+    --bs-alert-color: var(--bs-success-text-emphasis);
+    --bs-alert-bg: var(--bs-success-bg-subtle);
+    --bs-alert-border-color: var(--bs-success-border-subtle);
+}
+
+.alert-warning {
+    --bs-alert-color: var(--bs-warning-text-emphasis);
+    --bs-alert-bg: var(--bs-warning-bg-subtle);
+    --bs-alert-border-color: var(--bs-warning-border-subtle);
 }
 
 .content {
@@ -26,15 +334,15 @@ h1:focus {
 }
 
 .valid.modified:not([type=checkbox]) {
-    outline: 1px solid #26b050;
+    outline: 1px solid var(--lol-blue-2);
 }
 
 .invalid {
-    outline: 1px solid #e50000;
+    outline: 1px solid var(--lol-red);
 }
 
 .validation-message {
-    color: #e50000;
+    color: var(--lol-red);
 }
 
 .blazor-error-boundary {

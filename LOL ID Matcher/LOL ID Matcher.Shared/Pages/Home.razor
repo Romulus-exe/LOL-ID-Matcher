@@ -48,6 +48,11 @@
     <h1 class="panel-title">@(editingId is null ? "Ajouter un joueur" : "Modifier le joueur")</h1>
 
     <form class="player-form" @onsubmit="SaveAsync">
+        <div class="field field-discord">
+            <label for="discord">Pseudo Discord</label>
+            <input id="discord" class="form-control" placeholder="pseudo_discord"
+                   @bind="formDiscord" @bind:event="oninput" />
+        </div>
         <div class="field field-name">
             <label for="gameName">Pseudo Riot</label>
             <input id="gameName" class="form-control" placeholder="Pseudo (ou Pseudo#TAG)"
@@ -70,10 +75,25 @@
                 }
             </select>
         </div>
-        <div class="field field-discord">
-            <label for="discord">Pseudo Discord</label>
-            <input id="discord" class="form-control" placeholder="pseudo_discord"
-                   @bind="formDiscord" @bind:event="oninput" />
+        <div class="field field-rank">
+            <label for="rank">Rang</label>
+            <select id="rank" class="form-select" @bind="formRankTier">
+                <option value="">— Non renseigné —</option>
+                @foreach (var tier in Ranks.All)
+                {
+                    <option value="@tier.Code">@tier.Label</option>
+                }
+            </select>
+        </div>
+        <div class="field field-division">
+            <label for="division">Division</label>
+            <select id="division" class="form-select" @bind="formRankDivision" disabled="@(!FormTierHasDivisions)">
+                <option value="">—</option>
+                @foreach (var division in Ranks.Divisions)
+                {
+                    <option value="@division">@division</option>
+                }
+            </select>
         </div>
         <div class="field field-actions">
             <button type="submit" class="btn btn-gold" disabled="@isSaving">
@@ -99,9 +119,54 @@
 <section class="card-panel">
     <div class="list-header">
         <h2 class="panel-title mb-0">Joueurs <span class="count">@players.Count</span></h2>
-        <input type="search" class="form-control search" placeholder="Rechercher un pseudo Riot ou Discord…"
+        <input type="search" class="form-control search" placeholder="Rechercher un pseudo Discord ou Riot…"
                @bind="search" @bind:event="oninput" />
     </div>
+
+    <div class="rank-filters" role="group" aria-label="Filtrer par rang">
+        @foreach (var tier in Ranks.All)
+        {
+            var active = rankFilter.Contains(tier.Code);
+            <button type="button" class="rank-chip @(active ? "active" : null)" style="--chip-color: @tier.Color"
+                    aria-pressed="@(active ? "true" : "false")" @onclick="() => ToggleRankFilter(tier.Code)">
+                <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                <span>@tier.Label</span>
+            </button>
+        }
+        @if (rankFilter.Count > 0)
+        {
+            <button type="button" class="btn btn-sm btn-link clear-filters" @onclick="() => rankFilter.Clear()">
+                Enlever les filtres (@rankFilter.Count)
+            </button>
+        }
+    </div>
+
+    <div class="list-toolbar">
+        <span class="selection-count @(SelectedCount == 10 ? "full" : null)" title="Joueurs cochés pour le 5v5">
+            <Icon Name="check" Size="14" /> @SelectedCount / 10 cochés
+        </span>
+        <button type="button" class="btn btn-sm @(showOnlySelected ? "btn-gold" : "btn-outline-secondary")"
+                @onclick="() => showOnlySelected = !showOnlySelected">
+            @(showOnlySelected ? "Afficher tout le monde" : "Afficher seulement les cochés")
+        </button>
+        @if (SelectedCount > 0)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClearSelectionAsync">Tout décocher</button>
+        }
+        @if (Riot.HasApiKey)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" disabled="@isRefreshingRanks"
+                    @onclick="RefreshRanksAsync" title="Récupère le rang Solo/Duo des joueurs vérifiés (✓) auprès de Riot">
+                <Icon Name="refresh" Size="14" />
+                @(isRefreshingRanks ? $"Actualisation… {refreshProgress}" : "Actualiser les rangs")
+            </button>
+        }
+    </div>
+
+    @if (rankMessage is not null)
+    {
+        <div class="alert @rankMessageClass py-2">@rankMessage</div>
+    }
 
     @if (!loaded)
     {
@@ -109,11 +174,20 @@
     }
     else if (players.Count == 0)
     {
-        <p class="empty">Aucun joueur pour l'instant. Ajoute un Riot ID ci-dessus.</p>
+        <p class="empty">Aucun joueur pour l'instant. Ajoute un joueur ci-dessus.</p>
     }
     else if (!Filtered.Any())
     {
-        <p class="empty">Aucun résultat pour « @search ».</p>
+        <p class="empty">
+            @if (showOnlySelected && SelectedCount == 0)
+            {
+                <text>Aucun joueur coché. Coche des joueurs dans la liste pour les retrouver ici.</text>
+            }
+            else
+            {
+                <text>Aucun joueur ne correspond aux filtres et à la recherche.</text>
+            }
+        </p>
     }
     else
     {
@@ -121,8 +195,9 @@
             <table class="table align-middle player-table">
                 <thead>
                     <tr>
-                        <th>Riot ID</th>
+                        <th class="col-check" title="Cocher pour le 5v5">5v5</th>
                         <th>Discord</th>
+                        <th>Riot ID</th>
                         <th>Région</th>
                         <th class="text-end">Actions</th>
                     </tr>
@@ -130,15 +205,34 @@
                 <tbody>
                     @foreach (var p in Filtered)
                     {
-                        <tr class="@(p.Id == editingId ? "editing" : null)">
-                            <td>
-                                <span class="game-name">@p.GameName</span><span class="tag">#@p.TagLine</span>
-                                @if (p.Puuid is not null)
-                                {
-                                    <span class="verified" title="Compte vérifié auprès de Riot">✓</span>
-                                }
+                        var tier = Ranks.Find(p.RankTier);
+                        <tr class="@RowClass(p)">
+                            <td class="col-check">
+                                <input type="checkbox" class="form-check-input" checked="@p.Selected"
+                                       title="Cocher pour le 5v5"
+                                       @onchange="e => SetSelectedAsync(p, e.Value is true)" />
                             </td>
-                            <td>@(string.IsNullOrWhiteSpace(p.Discord) ? "—" : p.Discord)</td>
+                            <td class="discord">@(string.IsNullOrWhiteSpace(p.Discord) ? "—" : p.Discord)</td>
+                            <td>
+                                <div class="riot-cell">
+                                    @if (tier is not null)
+                                    {
+                                        <img class="rank-icon" src="@Ranks.ImageUrl(tier)" alt="" title="@Ranks.Describe(p)"
+                                             onerror="this.style.display='none'" />
+                                    }
+                                    <span>
+                                        <span class="game-name">@p.GameName</span><span class="tag">#@p.TagLine</span>
+                                        @if (p.Puuid is not null)
+                                        {
+                                            <span class="verified" title="Compte vérifié auprès de Riot">✓</span>
+                                        }
+                                        @if (tier is not null)
+                                        {
+                                            <span class="rank-text">@Ranks.Describe(p)</span>
+                                        }
+                                    </span>
+                                </div>
+                            </td>
                             <td><span class="region">@p.Region.ToUpperInvariant()</span></td>
                             <td class="text-end actions">
                                 @if (p.Id == confirmDeleteId)
@@ -150,8 +244,14 @@
                                 else
                                 {
                                     <a class="btn btn-sm btn-opgg" href="@OpGg.GetProfileUrl(p)" target="_blank" rel="noopener noreferrer">OP.GG</a>
-                                    <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(p)">Éditer</button>
-                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => confirmDeleteId = p.Id">Supprimer</button>
+                                    <button class="btn btn-sm btn-icon btn-outline-primary" title="Éditer" aria-label="Éditer"
+                                            @onclick="() => StartEdit(p)">
+                                        <Icon Name="pencil" />
+                                    </button>
+                                    <button class="btn btn-sm btn-icon btn-outline-danger" title="Supprimer" aria-label="Supprimer"
+                                            @onclick="() => confirmDeleteId = p.Id">
+                                        <Icon Name="trash" />
+                                    </button>
                                 }
                             </td>
                         </tr>
@@ -166,6 +266,8 @@
     private List<PlayerLink> players = new();
     private bool loaded;
     private string search = "";
+    private bool showOnlySelected;
+    private readonly HashSet<string> rankFilter = new();
 
     private Guid? editingId;
     private Guid? confirmDeleteId;
@@ -173,9 +275,16 @@
     private string formTagLine = "";
     private string formDiscord = "";
     private string formRegion = "euw";
+    private string formRankTier = "";
+    private string formRankDivision = "";
     private string? errorMessage;
     private string? warningMessage;
     private bool isSaving;
+
+    private bool isRefreshingRanks;
+    private string refreshProgress = "";
+    private string? rankMessage;
+    private string rankMessageClass = "alert-success";
 
     private bool showKeyPanel;
     private bool isSavingKey;
@@ -183,19 +292,43 @@
     private string? keyMessage;
     private string keyMessageClass = "alert-success";
 
+    private int SelectedCount => players.Count(p => p.Selected);
+
+    private bool FormTierHasDivisions => Ranks.Find(formRankTier)?.HasDivisions == true;
+
     private IEnumerable<PlayerLink> Filtered
     {
         get
         {
+            IEnumerable<PlayerLink> query = players;
+            if (showOnlySelected)
+                query = query.Where(p => p.Selected);
+
+            if (rankFilter.Count > 0)
+                query = query.Where(p => p.RankTier is not null && rankFilter.Contains(p.RankTier));
+
             var term = search.Trim();
-            var query = string.IsNullOrEmpty(term)
-                ? players
-                : players.Where(p =>
-                    p.RiotId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    p.Discord.Contains(term, StringComparison.OrdinalIgnoreCase));
-            return query.OrderBy(p => p.GameName, StringComparer.OrdinalIgnoreCase);
+            if (term.Length > 0)
+                query = query.Where(p =>
+                    p.Discord.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    p.RiotId.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+            // Tri par Discord (les joueurs sans Discord à la fin), puis par pseudo Riot.
+            return query
+                .OrderBy(p => string.IsNullOrWhiteSpace(p.Discord))
+                .ThenBy(p => p.Discord, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(p => p.GameName, StringComparer.OrdinalIgnoreCase);
         }
     }
+
+    private void ToggleRankFilter(string code)
+    {
+        if (!rankFilter.Remove(code))
+            rankFilter.Add(code);
+    }
+
+    private string? RowClass(PlayerLink p) =>
+        p.Id == editingId ? "editing" : p.Selected ? "selected" : null;
 
     protected override async Task OnInitializedAsync()
     {
@@ -217,6 +350,8 @@
         if (tag.Length > 0)
             formTagLine = tag.Length > 5 ? tag[..5] : tag;
     }
+
+    // ---------- Ajout / modification ----------
 
     private async Task SaveAsync()
     {
@@ -243,6 +378,8 @@
             string.Equals(existing.GameName, gameName, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(existing.TagLine, tagLine, StringComparison.OrdinalIgnoreCase);
 
+        RiotRankLookup? fetchedRank = null;
+
         if (!(riotIdUnchanged && existing!.Puuid is not null))
         {
             isSaving = true;
@@ -256,6 +393,13 @@
                         gameName = lookup.GameName!;
                         tagLine = lookup.TagLine!;
                         puuid = lookup.Puuid;
+                        // Rang laissé vide : on le récupère automatiquement.
+                        if (formRankTier.Length == 0)
+                        {
+                            var rank = await Riot.GetSoloRankAsync(puuid!, formRegion);
+                            if (rank.Status == RiotLookupStatus.Found)
+                                fetchedRank = rank;
+                        }
                         break;
                     case RiotLookupStatus.NotFound:
                         errorMessage = $"Le compte {gameName}#{tagLine} n'existe pas chez Riot. Vérifie le pseudo et le tag.";
@@ -265,7 +409,7 @@
                         break;
                     default:
                         puuid = riotIdUnchanged ? puuid : null;
-                        warningMessage = DescribeLookupFailure(lookup.Status) + " Le joueur a été enregistré sans vérification.";
+                        warningMessage = DescribeRiotFailure(lookup.Status) + " Le joueur a été enregistré sans vérification.";
                         break;
                 }
             }
@@ -296,10 +440,26 @@
             Puuid = puuid,
         };
 
+        if (fetchedRank is not null)
+        {
+            ApplyRank(player, fetchedRank);
+        }
+        else
+        {
+            var tier = Ranks.Find(formRankTier);
+            player.RankTier = tier?.Code;
+            player.RankDivision = tier?.HasDivisions == true && formRankDivision.Length > 0 ? formRankDivision : null;
+            // On garde les LP seulement si le rang n'a pas été changé à la main.
+            var rankUnchanged = existing is not null &&
+                existing.RankTier == player.RankTier && existing.RankDivision == player.RankDivision;
+            player.LeaguePoints = rankUnchanged ? existing!.LeaguePoints : null;
+        }
+
         if (existing is not null)
         {
             player.Id = existing.Id;
             player.CreatedAt = existing.CreatedAt;
+            player.Selected = existing.Selected;
             await Store.UpdateAsync(player);
         }
         else
@@ -313,12 +473,149 @@
         await ReloadAsync();
     }
 
-    private static string DescribeLookupFailure(RiotLookupStatus status) => status switch
+    private void StartEdit(PlayerLink p)
+    {
+        confirmDeleteId = null;
+        errorMessage = null;
+        warningMessage = null;
+        editingId = p.Id;
+        formGameName = p.GameName;
+        formTagLine = p.TagLine;
+        formDiscord = p.Discord;
+        formRegion = p.Region;
+        formRankTier = p.RankTier ?? "";
+        formRankDivision = p.RankDivision ?? "";
+    }
+
+    private void CancelEdit() => ResetForm();
+
+    private async Task DeleteAsync(Guid id)
+    {
+        await Store.DeleteAsync(id);
+        confirmDeleteId = null;
+        if (editingId == id)
+            ResetForm();
+        await ReloadAsync();
+    }
+
+    private void ResetForm()
+    {
+        editingId = null;
+        errorMessage = null;
+        warningMessage = null;
+        formGameName = "";
+        formTagLine = "";
+        formDiscord = "";
+        formRankTier = "";
+        formRankDivision = "";
+        // On garde la dernière région choisie pour enchaîner les ajouts.
+    }
+
+    // ---------- Sélection 5v5 ----------
+
+    private async Task SetSelectedAsync(PlayerLink p, bool selected)
+    {
+        p.Selected = selected;
+        await Store.UpdateAsync(p);
+    }
+
+    private async Task ClearSelectionAsync()
+    {
+        var selected = players.Where(p => p.Selected).ToList();
+        foreach (var p in selected)
+            p.Selected = false;
+        await Store.UpdateManyAsync(selected);
+        showOnlySelected = false;
+    }
+
+    // ---------- Rangs ----------
+
+    private static void ApplyRank(PlayerLink player, RiotRankLookup rank)
+    {
+        var tier = Ranks.FromRiot(rank.Tier) ?? Ranks.Find("nonclasse")!;
+        player.RankTier = tier.Code;
+        player.RankDivision = tier.HasDivisions ? rank.Division : null;
+        player.LeaguePoints = tier.RiotTier is null ? null : rank.LeaguePoints;
+    }
+
+    private async Task RefreshRanksAsync()
+    {
+        if (isRefreshingRanks)
+            return;
+
+        var verified = players.Where(p => p.Puuid is not null).ToList();
+        var unverified = players.Count - verified.Count;
+        if (verified.Count == 0)
+        {
+            ShowRankMessage("Aucun joueur vérifié (✓) : seuls les comptes vérifiés auprès de Riot peuvent être actualisés.", "alert-warning");
+            return;
+        }
+
+        isRefreshingRanks = true;
+        rankMessage = null;
+        var updated = new List<PlayerLink>();
+        var notFound = 0;
+        RiotLookupStatus? stopReason = null;
+
+        try
+        {
+            for (var i = 0; i < verified.Count; i++)
+            {
+                refreshProgress = $"{i + 1}/{verified.Count}";
+                StateHasChanged();
+
+                var p = verified[i];
+                var rank = await Riot.GetSoloRankAsync(p.Puuid!, p.Region);
+                if (rank.Status == RiotLookupStatus.Found)
+                {
+                    ApplyRank(p, rank);
+                    updated.Add(p);
+                }
+                else if (rank.Status == RiotLookupStatus.NotFound)
+                {
+                    notFound++;
+                }
+                else
+                {
+                    // Clé expirée, limite de requêtes atteinte ou Riot injoignable : inutile de continuer.
+                    stopReason = rank.Status;
+                    break;
+                }
+            }
+
+            if (updated.Count > 0)
+                await Store.UpdateManyAsync(updated);
+        }
+        finally
+        {
+            isRefreshingRanks = false;
+        }
+
+        var message = $"{updated.Count} rang(s) mis à jour.";
+        if (notFound > 0)
+            message += $" {notFound} joueur(s) introuvable(s) sur leur région (vérifie la région).";
+        if (unverified > 0)
+            message += $" {unverified} joueur(s) non vérifié(s) ignoré(s) : ouvre-les avec le crayon puis Enregistrer pour les vérifier.";
+        if (stopReason is { } reason)
+            message += " Actualisation interrompue : " + DescribeRiotFailure(reason);
+
+        ShowRankMessage(message, stopReason is null && notFound == 0 ? "alert-success" : "alert-warning");
+    }
+
+    private void ShowRankMessage(string message, string cssClass)
+    {
+        rankMessage = message;
+        rankMessageClass = cssClass;
+    }
+
+    private static string DescribeRiotFailure(RiotLookupStatus status) => status switch
     {
         RiotLookupStatus.InvalidApiKey => "La clé API Riot est refusée (expirée ?). Mets-la à jour en haut de la page.",
         RiotLookupStatus.RateLimited => "Trop de requêtes envoyées à Riot, réessaie dans une minute.",
         _ => "Impossible de joindre l'API Riot.",
     };
+
+    // ---------- Clé API ----------
 
     private void ToggleKeyPanel()
     {
@@ -376,39 +673,5 @@
     {
         keyMessage = message;
         keyMessageClass = cssClass;
-    }
-
-    private void StartEdit(PlayerLink p)
-    {
-        confirmDeleteId = null;
-        errorMessage = null;
-        warningMessage = null;
-        editingId = p.Id;
-        formGameName = p.GameName;
-        formTagLine = p.TagLine;
-        formDiscord = p.Discord;
-        formRegion = p.Region;
-    }
-
-    private void CancelEdit() => ResetForm();
-
-    private async Task DeleteAsync(Guid id)
-    {
-        await Store.DeleteAsync(id);
-        confirmDeleteId = null;
-        if (editingId == id)
-            ResetForm();
-        await ReloadAsync();
-    }
-
-    private void ResetForm()
-    {
-        editingId = null;
-        errorMessage = null;
-        warningMessage = null;
-        formGameName = "";
-        formTagLine = "";
-        formDiscord = "";
-        // On garde la dernière région choisie pour enchaîner les ajouts.
     }
 }

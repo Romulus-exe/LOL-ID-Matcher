@@ -40,6 +40,16 @@ public class JsonFilePlayerStore : IPlayerStore
             list[index] = Clone(player);
     });
 
+    public Task UpdateManyAsync(IEnumerable<PlayerLink> players) => MutateAsync(list =>
+    {
+        foreach (var player in players)
+        {
+            var index = list.FindIndex(p => p.Id == player.Id);
+            if (index >= 0)
+                list[index] = Clone(player);
+        }
+    });
+
     public Task DeleteAsync(Guid id) => MutateAsync(list => list.RemoveAll(p => p.Id == id));
 
     private async Task MutateAsync(Action<List<PlayerLink>> change)
@@ -86,14 +96,7 @@ public class JsonFilePlayerStore : IPlayerStore
         _cache = players;
     }
 
-    private static PlayerLink Clone(PlayerLink p) => new()
-    {
-        Id = p.Id,
-        GameName = p.GameName,
-        TagLine = p.TagLine,
-        Discord = p.Discord,
-        Region = p.Region,
-        Puuid = p.Puuid,
-        CreatedAt = p.CreatedAt,
-    };
+    // Copie complète (tous les champs, y compris ceux ajoutés plus tard).
+    private static PlayerLink Clone(PlayerLink p) =>
+        JsonSerializer.Deserialize<PlayerLink>(JsonSerializer.Serialize(p))!;
 }

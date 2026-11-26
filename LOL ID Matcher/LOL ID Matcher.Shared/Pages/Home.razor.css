@@ -1,30 +1,51 @@
+/* Couleurs via les variables Bootstrap : s'adaptent automatiquement au thème clair/sombre. */
+
 .card-panel {
-    background: #fff;
-    border: 1px solid #e2e2e2;
-    border-radius: 10px;
+    position: relative;
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    border-top: 2px solid var(--lol-accent);
+    border-radius: 2px;
     padding: 1.25rem 1.5rem;
     margin-bottom: 1.5rem;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
 }
 
 .panel-title {
-    font-size: 1.15rem;
-    font-weight: 600;
+    font-family: var(--lol-font-display);
+    font-size: 1.1rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bs-heading-color);
     margin-bottom: 1rem;
 }
 
+/* ---------- Formulaire ---------- */
+
 .player-form {
     display: grid;
-    grid-template-columns: 2fr 1fr 0.9fr 2fr auto;
+    grid-template-columns: repeat(12, 1fr);
     gap: 0.75rem;
     align-items: end;
 }
 
+.field-discord { grid-column: span 4; }
+.field-name { grid-column: span 5; }
+.field-tag { grid-column: span 3; }
+.field-region { grid-column: span 2; }
+.field-rank { grid-column: span 3; }
+.field-division { grid-column: span 2; }
+.field-actions { grid-column: span 5; justify-content: flex-end; }
+
 .field label {
     display: block;
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: #555;
+    font-family: var(--lol-font-display);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bs-secondary-color);
     margin-bottom: 0.25rem;
 }
 
@@ -34,38 +55,21 @@
 }
 
 @media (max-width: 800px) {
-    .player-form {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .field-name, .field-discord, .field-actions {
-        grid-column: 1 / -1;
-    }
+    .field-discord, .field-name, .field-actions { grid-column: span 12; }
+    .field-tag, .field-region, .field-rank, .field-division { grid-column: span 6; }
+    .field-actions { justify-content: flex-start; }
 }
 
-.btn-gold {
-    background: #c89b3c;
-    border-color: #b8892c;
-    color: #fff;
-    font-weight: 600;
+/* ---------- Boutons ---------- */
+
+.btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.3rem 0.45rem;
 }
 
-    .btn-gold:hover {
-        background: #b8892c;
-        color: #fff;
-    }
-
-.btn-opgg {
-    background: #5383e8;
-    border-color: #5383e8;
-    color: #fff;
-    font-weight: 600;
-}
-
-    .btn-opgg:hover {
-        background: #3f6fd6;
-        color: #fff;
-    }
+/* ---------- Liste ---------- */
 
 .list-header {
     display: flex;
@@ -73,12 +77,36 @@
     align-items: center;
     gap: 1rem;
     flex-wrap: wrap;
-    margin-bottom: 1rem;
+    margin-bottom: 0.75rem;
 }
 
 .search {
     max-width: 360px;
 }
+
+.list-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+
+.selection-count {
+    border: 1px solid var(--bs-border-color);
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: var(--bs-secondary-bg);
+    color: var(--bs-secondary-color);
+}
+
+    .selection-count.full {
+        border-color: var(--bs-success-border-subtle);
+        background: var(--bs-success-bg-subtle);
+        color: var(--bs-success-text-emphasis);
+    }
 
 .count {
     display: inline-block;
@@ -86,13 +114,15 @@
     padding: 0.05rem 0.5rem;
     font-size: 0.8rem;
     border-radius: 999px;
-    background: #f0e6d2;
-    color: #785a28;
+    font-family: var(--lol-font-body);
+    letter-spacing: 0;
+    background: rgba(200, 155, 60, 0.18);
+    color: var(--lol-accent);
     vertical-align: middle;
 }
 
 .empty {
-    color: #777;
+    color: var(--bs-secondary-color);
     margin: 0.5rem 0;
 }
 
@@ -100,26 +130,74 @@
     margin-bottom: 0;
 }
 
-    .player-table tr.editing td {
-        background: #fff8e6;
+    .player-table tr.selected > td {
+        --bs-table-bg-state: rgba(200, 155, 60, 0.14);
     }
 
-.game-name {
+    .player-table tr.editing > td {
+        --bs-table-bg-state: rgba(83, 131, 232, 0.14);
+    }
+
+.col-check {
+    width: 3.5rem;
+    text-align: center;
+}
+
+    .col-check .form-check-input {
+        width: 1.25em;
+        height: 1.25em;
+        cursor: pointer;
+        margin: 0;
+    }
+
+.discord {
     font-weight: 600;
 }
 
+.riot-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.rank-icon {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.game-name {
+    font-weight: 500;
+}
+
 .tag {
-    color: #888;
+    color: var(--bs-secondary-color);
     margin-left: 0.1rem;
+}
+
+.verified {
+    margin-left: 0.35rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--bs-success);
+}
+
+.rank-text {
+    margin-left: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--bs-secondary-color);
 }
 
 .region {
     font-size: 0.75rem;
     font-weight: 600;
+    letter-spacing: 0.05em;
     padding: 0.1rem 0.45rem;
-    border-radius: 4px;
-    background: #eef1f6;
-    color: #44516b;
+    border-radius: 2px;
+    border: 1px solid var(--bs-border-color);
+    background: var(--bs-secondary-bg);
+    color: var(--bs-body-color);
 }
 
 .actions {
@@ -132,12 +210,14 @@
 
 .confirm-text {
     font-size: 0.85rem;
-    color: #b02a37;
+    color: var(--bs-danger-text-emphasis);
     margin-right: 0.25rem;
 }
 
+/* ---------- Bandeau clé API ---------- */
+
 .riot-key-bar {
-    border-radius: 10px;
+    border-radius: 2px;
     padding: 0.6rem 1rem;
     margin-bottom: 1.5rem;
     font-size: 0.9rem;
@@ -145,15 +225,15 @@
 }
 
     .riot-key-bar.on {
-        background: #eef8f0;
-        border-color: #b9dfc1;
-        color: #1e5c2c;
+        background: var(--bs-success-bg-subtle);
+        border-color: var(--bs-success-border-subtle);
+        color: var(--bs-success-text-emphasis);
     }
 
     .riot-key-bar.off {
-        background: #fff8e6;
-        border-color: #f0d9a0;
-        color: #6b5314;
+        background: var(--bs-warning-bg-subtle);
+        border-color: var(--bs-warning-border-subtle);
+        color: var(--bs-warning-text-emphasis);
     }
 
 .riot-key-status {
@@ -186,9 +266,56 @@
     opacity: 0.85;
 }
 
-.verified {
-    margin-left: 0.35rem;
-    font-size: 0.8rem;
+/* ---------- Filtres par rang (pastilles) ---------- */
+
+.rank-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+}
+
+.rank-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.75rem 0.2rem 0.35rem;
+    border: 1.5px solid var(--chip-color);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--bs-body-color);
+    font-family: var(--lol-font-display);
+    font-size: 0.76rem;
     font-weight: 700;
-    color: #1f8a3b;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+    .rank-chip img {
+        width: 22px;
+        height: 22px;
+        object-fit: contain;
+    }
+
+    .rank-chip:hover {
+        background: color-mix(in srgb, var(--chip-color) 15%, transparent);
+    }
+
+    .rank-chip.active {
+        background: var(--chip-color);
+        color: #fff;
+    }
+
+    .rank-chip:focus-visible {
+        outline: 2px solid var(--chip-color);
+        outline-offset: 2px;
+    }
+
+.clear-filters {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
 }

@@ -16,6 +16,13 @@ public record RiotAccountLookup(
     string? TagLine = null,
     string? Puuid = null);
 
+/// <summary>Rang SoloQ. Status Found avec Tier null = joueur non classé.</summary>
+public record RiotRankLookup(
+    RiotLookupStatus Status,
+    string? Tier = null,
+    string? Division = null,
+    int? LeaguePoints = null);
+
 public enum RiotKeyCheck
 {
     Valid,
@@ -34,6 +41,9 @@ public interface IRiotAccountService
 
     /// <summary>Cherche un compte Riot par Riot ID (pseudo + tag).</summary>
     Task<RiotAccountLookup> LookupAsync(string gameName, string tagLine, CancellationToken cancellationToken = default);
+
+    /// <summary>Rang en classée Solo/Duo d'un joueur, sur la région donnée (code OP.GG : "euw", "na"…).</summary>
+    Task<RiotRankLookup> GetSoloRankAsync(string puuid, string region, CancellationToken cancellationToken = default);
 
     /// <summary>Vérifie puis enregistre la clé API. Une clé vide la supprime.</summary>
     Task<RiotKeyCheck> SetApiKeyAsync(string? apiKey);

@@ -1,9 +1,14 @@
 @inherits LayoutComponentBase
+@inject IJSRuntime JS
 
 <div class="page">
     <header class="app-header">
         <span class="app-title">LOL ID Matcher</span>
-        <span class="app-subtitle">Riot ID ↔ Discord</span>
+        <span class="app-subtitle">Discord ↔ Riot ID</span>
+        <button type="button" class="theme-toggle" @onclick="ToggleThemeAsync"
+                title="@(isDark ? "Passer en thème clair" : "Passer en thème sombre")">
+            <Icon Name="@(isDark ? "sun" : "moon")" Size="18" />
+        </button>
     </header>
 
     <main class="content">
@@ -16,3 +21,28 @@
     <a href="." class="reload">Recharger</a>
     <span class="dismiss">🗙</span>
 </div>
+
+@code {
+    private bool isDark;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        try
+        {
+            isDark = await JS.InvokeAsync<string>("lolTheme.get") == "dark";
+            StateHasChanged();
+        }
+        catch (JSException)
+        {
+            // theme.js non chargé : on reste en clair.
+        }
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        isDark = await JS.InvokeAsync<string>("lolTheme.toggle") == "dark";
+    }
+}
