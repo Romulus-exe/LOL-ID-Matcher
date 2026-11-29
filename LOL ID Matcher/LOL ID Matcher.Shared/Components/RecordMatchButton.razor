@@ -1,0 +1,35 @@
+@* « Partie jouée » : compte une partie de plus pour les joueurs de cette composition.
+   Reste cliquable : la même composition peut jouer plusieurs parties dans la soirée. *@
+@inject MiniGameSession Session
+
+<button type="button" class="btn btn-sm btn-outline-secondary" title="Ajoute 1 partie jouée à chaque joueur de cette partie"
+        @onclick="RecordAsync">
+    <Icon Name="check" Size="14" /> Partie jouée
+</button>
+@if (Match.IsRecorded)
+{
+    <span class="recorded-note">
+        ✓ @(Match.TimesPlayed == 1 ? "1 partie comptée" : $"{Match.TimesPlayed} parties comptées") avec cette composition
+    </span>
+    <button type="button" class="btn btn-sm btn-link p-0" title="Retire la dernière partie comptée" @onclick="UnrecordAsync">
+        Annuler la dernière
+    </button>
+}
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public TeamSetup Match { get; set; } = new();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private async Task RecordAsync()
+    {
+        Session.RecordMatch(GameId, Match);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task UnrecordAsync()
+    {
+        Session.UnrecordMatch(GameId, Match);
+        await OnChanged.InvokeAsync();
+    }
+}

@@ -1,0 +1,221 @@
+.roster {
+    margin-bottom: 1.25rem;
+}
+
+.roster-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.6rem;
+}
+
+.roster-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+
+.requirement {
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.15rem 0.6rem;
+    border-radius: 2px;
+    border: 1px solid;
+}
+
+    .requirement.optimal {
+        color: var(--lol-accent-strong);
+        background: rgba(200, 155, 60, 0.18);
+        border-color: var(--lol-gold-2);
+    }
+
+    .requirement.possible {
+        color: var(--lol-blue-1);
+        background: var(--lol-blue-5);
+        border-color: var(--lol-blue-2);
+    }
+
+[data-bs-theme=light] .requirement.possible {
+    color: var(--lol-blue-4);
+    background: #dcf3f0;
+}
+
+    .requirement.ko {
+        color: var(--bs-warning-text-emphasis);
+        background: var(--bs-warning-bg-subtle);
+        border-color: var(--bs-warning-border-subtle);
+    }
+
+.roster-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.roster-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.3rem 0.2rem 0.55rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 2px;
+    background: var(--bs-secondary-bg);
+}
+
+    .roster-chip img {
+        width: 18px;
+        height: 18px;
+        object-fit: contain;
+    }
+
+    .roster-chip.forced {
+        border-color: var(--lol-gold-2);
+        box-shadow: 0 0 8px rgba(200, 170, 110, 0.3);
+    }
+
+    .roster-chip .pin {
+        border: 0;
+        background: transparent;
+        padding: 0 0.15rem;
+        font-size: 0.85rem;
+        line-height: 1;
+        cursor: pointer;
+        filter: grayscale(1);
+        opacity: 0.35;
+        transition: opacity 0.15s ease, filter 0.15s ease;
+    }
+
+        .roster-chip .pin:hover {
+            opacity: 0.8;
+        }
+
+        .roster-chip .pin.on {
+            filter: none;
+            opacity: 1;
+        }
+
+    .roster-chip .remove {
+        border: 0;
+        background: transparent;
+        color: var(--bs-secondary-color);
+        font-size: 1.05rem;
+        line-height: 1;
+        padding: 0 0.25rem;
+        cursor: pointer;
+    }
+
+        .roster-chip .remove:hover {
+            color: #e84057;
+        }
+
+.empty {
+    color: var(--bs-secondary-color);
+    margin: 0.25rem 0 0;
+}
+
+/* ---------- Ajout de joueurs (recherche + cases à cocher) ---------- */
+
+.picker {
+    margin-bottom: 0.9rem;
+    border: 1px solid var(--bs-border-color);
+    border-left: 3px solid var(--lol-gold-2);
+    border-radius: 2px;
+    background: rgba(200, 155, 60, 0.06);
+}
+
+.picker-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.55rem 0.7rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+    .picker-bar .search {
+        flex: 1 1 16rem;
+        max-width: 22rem;
+    }
+
+.picker .empty {
+    padding: 0.6rem 0.8rem;
+    margin: 0;
+}
+
+/* Liste limitée en hauteur : elle défile seule. */
+.picker-list {
+    list-style: none;
+    margin: 0;
+    padding: 0.3rem;
+    max-height: 18rem;
+    overflow-y: auto;
+}
+
+.picker-row {
+    display: grid;
+    grid-template-columns: auto 22px minmax(8rem, 1fr) minmax(10rem, 1.4fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+    .picker-row:hover {
+        background: var(--lol-btn-bg-hover);
+    }
+
+    .picker-row.picked {
+        background: rgba(200, 155, 60, 0.14);
+    }
+
+    .picker-row .form-check-input {
+        margin: 0;
+        cursor: pointer;
+    }
+
+.picker-rank img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+}
+
+.picker-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.picker-riot {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+    .picker-riot .tag {
+        color: var(--bs-secondary-color);
+        margin-left: 0.1rem;
+    }
+
+.picker-rank-text {
+    font-size: 0.8rem;
+    color: var(--bs-secondary-color);
+    white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+    .picker-row {
+        grid-template-columns: auto 22px 1fr;
+    }
+
+    .picker-riot, .picker-rank-text {
+        grid-column: 3;
+    }
+}

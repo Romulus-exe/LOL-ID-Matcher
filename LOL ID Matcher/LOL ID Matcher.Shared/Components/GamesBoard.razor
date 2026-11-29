@@ -1,0 +1,195 @@
+@* Une ou plusieurs parties (deux équipes chacune) et les joueurs en réserve.
+   Cliquer sur un joueur puis sur un joueur d'une autre équipe (ou de la réserve) les échange.
+   Réutilisable : points d'élo (Score), badges par joueur (Badge) et contenu par partie (GameHeader) sont optionnels. *@
+
+@for (var g = 0; g < Games.Count; g++)
+{
+    var gameIndex = g;
+    var game = Games[g];
+    <div class="match-block @(game.IsRecorded ? "recorded" : null)">
+        <div class="match-header">
+            <span class="match-label">@(Games.Count > 1 ? $"Partie {gameIndex + 1}" : "Partie")</span>
+            @if (GameHeader is not null)
+            {
+                <div class="match-extra">@GameHeader(gameIndex)</div>
+            }
+        </div>
+
+        <div class="team-board">
+            @foreach (var side in new[] { 0, 1 })
+            {
+                var team = side == 0 ? game.TeamA : game.TeamB;
+                var average = AverageScore(team);
+                <div class="team @(side == 0 ? "team-a" : "team-b")">
+                    <div class="team-header">
+                        <span class="team-name">@Title(game, side == 0)</span>
+                        <span class="team-meta">
+                            @team.Count joueur@(team.Count > 1 ? "s" : "")
+                            @if (average is { } avg)
+                            {
+                                <span class="team-avg" title="Moyenne de l'équipe : @avg pts">
+                                    · <img src="@Ranks.ImageUrl(Elo.TierOf(avg))" alt="" onerror="this.style.display='none'" />
+                                    @Elo.Label(avg)
+                                </span>
+                            }
+                        </span>
+                    </div>
+                    <ul class="team-list">
+                        @foreach (var id in team)
+                        {
+                            @PlayerRow(id, gameIndex, side)
+                        }
+                    </ul>
+                </div>
+                @if (side == 0)
+                {
+                    <div class="versus" aria-hidden="true">VS</div>
+                }
+            }
+        </div>
+
+        @if (Score is not null && AverageScore(game.TeamA) is { } a && AverageScore(game.TeamB) is { } b)
+        {
+            var gap = Math.Abs(a - b);
+            <p class="balance @(gap <= BalancedGap ? "good" : "off")">
+                Écart moyen : <strong>@gap pts</strong>
+                @(gap <= BalancedGap ? " · équipes équilibrées" : " · équipes déséquilibrées")
+            </p>
+        }
+    </div>
+}
+
+@if (Reserve is { Count: > 0 })
+{
+    <div class="reserve">
+        <div class="team-header">
+            <span class="team-name">Réserve</span>
+            <span class="team-meta">@Reserve.Count joueur@(Reserve.Count > 1 ? "s" : "") · ne joue@(Reserve.Count > 1 ? "nt" : "") pas cette fois</span>
+        </div>
+        <ul class="team-list reserve-list">
+            @foreach (var id in Reserve)
+            {
+                @PlayerRow(id, ReserveIndex, 0)
+            }
+        </ul>
+    </div>
+}
+
+@if (AllowSwap)
+{
+    <p class="hint">
+        @if (picked is { } pick && Players.TryGetValue(pick.Id, out var pickedPlayer))
+        {
+            <text>Clique sur un joueur d'une autre équipe@(HasReserve ? " ou de la réserve" : "") pour l'échanger avec <strong>@MiniGames.DisplayName(pickedPlayer)</strong> (ou reclique pour annuler).</text>
+        }
+        else
+        {
+            <text>Pour ajuster : clique sur un joueur, puis sur un joueur d'une autre équipe@(HasReserve ? " ou de la réserve" : "") pour les échanger.</text>
+        }
+    </p>
+}
+
+@code {
+    /// <summary>Écart moyen (en points) sous lequel on considère les équipes équilibrées (≈ une demi-division).</summary>
+    private const int BalancedGap = 50;
+    private const int ReserveIndex = -1;
+
+    [Parameter, EditorRequired] public IReadOnlyList<TeamSetup> Games { get; set; } = Array.Empty<TeamSetup>();
+    [Parameter] public List<Guid>? Reserve { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public bool AllowSwap { get; set; } = true;
+
+    /// <summary>Nom d'une équipe (partie, vrai = première équipe). Par défaut : équipe bleue / rouge.</summary>
+    [Parameter] public Func<TeamSetup, bool, string>? TeamTitle { get; set; }
+
+    /// <summary>Points d'un joueur. Null = pas d'élo affiché (ex. Dodgeball).</summary>
+    [Parameter] public Func<PlayerLink, PlayerScore>? Score { get; set; }
+
+    /// <summary>Contenu affiché à côté d'un joueur (ex. parties jouées, « déjà passé seul »).</summary>
+    [Parameter] public RenderFragment<Guid>? Badge { get; set; }
+
+    /// <summary>Contenu affiché en tête de chaque partie (index de la partie) : actions, rotation…</summary>
+    [Parameter] public RenderFragment<int>? GameHeader { get; set; }
+
+    /// <summary>Appelé après un échange.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private bool HasReserve => Reserve is { Count: > 0 };
+
+    /// <summary>Joueur choisi pour un échange : partie (-1 = réserve) et équipe (0 = A, 1 = B).</summary>
+    private (Guid Id, int Game, int Side)? picked;
+
+    private string Title(TeamSetup game, bool isA) =>
+        TeamTitle?.Invoke(game, isA) ?? (isA ? "Équipe bleue" : "Équipe rouge");
+
+    private RenderFragment PlayerRow(Guid id, int gameIndex, int side) => __builder =>
+    {
+        if (!Players.TryGetValue(id, out var p))
+            return;
+        var tier = Ranks.Find(p.RankTier);
+        <li>
+            <button type="button" class="player-row @(picked?.Id == id ? "picked" : null)" disabled="@(!AllowSwap)"
+                    @onclick="() => PickAsync(id, gameIndex, side)">
+                <span class="rank-slot">
+                    @if (tier is not null)
+                    {
+                        <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                    }
+                </span>
+                <span class="who">
+                    <span class="name">@MiniGames.DisplayName(p)</span>
+                    <span class="riot">@p.RiotId</span>
+                </span>
+                @if (Badge is not null)
+                {
+                    <span class="badge-slot">@Badge(id)</span>
+                }
+                @if (Score is not null)
+                {
+                    var s = Score(p);
+                    <span class="score @(s.Estimated ? "estimated" : null)"
+                          title="@(s.Estimated ? "Sans rang : estimé au niveau moyen du groupe" : Ranks.Describe(p))">
+                        @(s.Estimated ? "≈ " : "")@s.Value
+                    </span>
+                }
+            </button>
+        </li>
+    };
+
+    private int? AverageScore(List<Guid> team)
+    {
+        if (Score is null)
+            return null;
+        var values = team.Where(Players.ContainsKey).Select(id => Score(Players[id]).Value).ToList();
+        return values.Count == 0 ? null : (int)Math.Round(values.Average());
+    }
+
+    private List<Guid> ListOf(int game, int side) =>
+        game == ReserveIndex ? Reserve! : side == 0 ? Games[game].TeamA : Games[game].TeamB;
+
+    private async Task PickAsync(Guid id, int game, int side)
+    {
+        if (picked?.Id == id)
+        {
+            picked = null;
+            return;
+        }
+        if (picked is not { } first || (first.Game == game && first.Side == side))
+        {
+            // Premier choix, ou nouveau choix dans la même équipe.
+            picked = (id, game, side);
+            return;
+        }
+
+        var listA = ListOf(first.Game, first.Side);
+        var listB = ListOf(game, side);
+        int ia = listA.IndexOf(first.Id), ib = listB.IndexOf(id);
+        picked = null;
+        if (ia < 0 || ib < 0)
+            return;
+
+        listA[ia] = id;
+        listB[ib] = first.Id;
+        await OnChanged.InvokeAsync();
+    }
+}

@@ -5,6 +5,10 @@
     <header class="app-header">
         <span class="app-title">LOL ID Matcher</span>
         <span class="app-subtitle">Discord ↔ Riot ID</span>
+        <nav class="app-tabs" aria-label="Onglets">
+            <NavLink class="app-tab" href="" Match="NavLinkMatch.All">Joueurs</NavLink>
+            <NavLink class="app-tab" href="mini-jeux">Mini-jeux</NavLink>
+        </nav>
         <button type="button" class="theme-toggle" @onclick="ToggleThemeAsync"
                 title="@(isDark ? "Passer en thème clair" : "Passer en thème sombre")">
             <Icon Name="@(isDark ? "sun" : "moon")" Size="18" />
@@ -32,6 +36,7 @@
 
         try
         {
+            await JS.InvokeVoidAsync("lolUi.trackHeader");
             isDark = await JS.InvokeAsync<string>("lolTheme.get") == "dark";
             StateHasChanged();
         }

@@ -1,0 +1,31 @@
+@* Bouton d'action destructrice qui demande confirmation sur place (Oui / Non). *@
+
+<span class="confirm-button">
+    @if (asking)
+    {
+        <span class="question">@Question</span>
+        <button type="button" class="btn btn-sm btn-danger" @onclick="ConfirmAsync">Oui</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => asking = false">Non</button>
+    }
+    else
+    {
+        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Disabled" @onclick="() => asking = true">
+            <Icon Name="refresh" Size="14" /> @Label
+        </button>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string Question { get; set; } = "Confirmer ?";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    private bool asking;
+
+    private async Task ConfirmAsync()
+    {
+        asking = false;
+        await OnConfirm.InvokeAsync();
+    }
+}

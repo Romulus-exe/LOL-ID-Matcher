@@ -1,0 +1,196 @@
+@* Joueurs inscrits à un mini-jeu : ajout, retrait, et rappel du nombre de joueurs attendu. Réutilisable par tous les mini-jeux. *@
+@inject MiniGameSession Session
+
+<div class="roster">
+    <div class="roster-header">
+        <h3 class="panel-subtitle mb-0">Joueurs <span class="count">@Roster.Count</span></h3>
+        <span class="requirement @FitClass" title="@MiniGames.CountRule(GameId)">
+            @(Fit == CountFit.Invalid ? "⚠" : "✓") @MiniGames.DescribePlan(GameId, Roster.Count)
+        </span>
+        <div class="roster-actions">
+            @if (Available.Any())
+            {
+                <button type="button" class="btn btn-sm @(showPicker ? "btn-outline-secondary" : "btn-gold")" @onclick="TogglePicker">
+                    @(showPicker ? "Fermer" : "+ Ajouter des joueurs")
+                </button>
+            }
+        </div>
+    </div>
+
+    @if (showPicker && Available.Any())
+    {
+        <div class="picker">
+            <div class="picker-bar">
+                <input type="search" class="form-control form-control-sm search" placeholder="Rechercher un pseudo Discord ou Riot…"
+                       @bind="search" @bind:event="oninput" />
+                <button type="button" class="btn btn-sm btn-link" @onclick="SelectAllShown" disabled="@(!Shown.Any())">
+                    Tout cocher (@Shown.Count())
+                </button>
+                @if (picked.Count > 0)
+                {
+                    <button type="button" class="btn btn-sm btn-link" @onclick="() => picked.Clear()">Tout décocher</button>
+                }
+                <button type="button" class="btn btn-sm btn-gold ms-auto" disabled="@(picked.Count == 0)" @onclick="AddPickedAsync">
+                    Ajouter @(picked.Count > 0 ? $"({picked.Count})" : "")
+                </button>
+            </div>
+
+            @if (!Shown.Any())
+            {
+                <p class="empty">Aucun joueur ne correspond à la recherche.</p>
+            }
+            else
+            {
+                <ul class="picker-list">
+                    @foreach (var p in Shown)
+                    {
+                        var tier = Ranks.Find(p.RankTier);
+                        var isPicked = picked.Contains(p.Id);
+                        <li>
+                            <label class="picker-row @(isPicked ? "picked" : null)">
+                                <input type="checkbox" class="form-check-input" checked="@isPicked"
+                                       @onchange="e => SetPicked(p.Id, e.Value is true)" />
+                                <span class="picker-rank">
+                                    @if (tier is not null)
+                                    {
+                                        <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                                    }
+                                </span>
+                                <span class="picker-name">@(string.IsNullOrWhiteSpace(p.Discord) ? "—" : p.Discord)</span>
+                                <span class="picker-riot">@p.GameName<span class="tag">#@p.TagLine</span></span>
+                                <span class="picker-rank-text">@Ranks.Describe(p)</span>
+                            </label>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    @if (Roster.Count == 0)
+    {
+        <p class="empty">
+            Aucun joueur. Coche des joueurs dans l'onglet <a href="">Joueurs</a> puis « Ajouter à un mini-jeu »,
+            ou avec « + Ajouter des joueurs ».
+        </p>
+    }
+    else
+    {
+        <ul class="roster-chips">
+            @foreach (var id in Roster)
+            {
+                if (!Players.TryGetValue(id, out var p))
+                    continue;
+                var tier = Ranks.Find(p.RankTier);
+                var forced = Session.IsForced(GameId, id);
+                <li class="roster-chip @(forced ? "forced" : null)" title="@p.RiotId · @Ranks.Describe(p)">
+                    @if (tier is not null)
+                    {
+                        <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                    }
+                    <span>@MiniGames.DisplayName(p)</span>
+                    <PlayedBadge GameId="@GameId" PlayerId="id" />
+                    @if (HasReserve)
+                    {
+                        <button type="button" class="pin @(forced ? "on" : null)" aria-pressed="@(forced ? "true" : "false")"
+                                title="@(forced ? "Joue forcément au prochain tirage (cliquer pour retirer)" : "Forcer la présence : ne passe jamais en réserve")"
+                                @onclick="() => ToggleForcedAsync(id)">📌</button>
+                    }
+                    <button type="button" class="remove" title="Retirer du mini-jeu" aria-label="Retirer @MiniGames.DisplayName(p)"
+                            @onclick="() => RemoveAsync(id)">×</button>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+
+    /// <summary>Appelé quand la liste change (les équipes du jeu sont alors remises à zéro).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<Guid> Roster => Session.Roster(GameId);
+
+    private CountFit Fit => MiniGames.Fit(GameId, Roster.Count);
+
+    /// <summary>Impossible : avertissement ; jouable avec réserve : bleu ; nombre idéal : or.</summary>
+    private string FitClass => Fit switch
+    {
+        CountFit.Optimal => "optimal",
+        CountFit.Possible => "possible",
+        _ => "ko",
+    };
+
+    private IEnumerable<PlayerLink> Available => Players.Values
+        .Where(p => !Roster.Contains(p.Id))
+        .OrderBy(p => string.IsNullOrWhiteSpace(p.Discord))
+        .ThenBy(p => p.Discord, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(p => p.GameName, StringComparer.OrdinalIgnoreCase);
+
+    private bool showPicker;
+    private string search = "";
+    private readonly HashSet<Guid> picked = new();
+
+    /// <summary>Joueurs pas encore inscrits qui correspondent à la recherche (même recherche que la page Joueurs).</summary>
+    private IEnumerable<PlayerLink> Shown
+    {
+        get
+        {
+            var term = search.Trim();
+            return term.Length == 0
+                ? Available
+                : Available.Where(p =>
+                    p.Discord.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    p.RiotId.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void TogglePicker()
+    {
+        showPicker = !showPicker;
+        search = "";
+        picked.Clear();
+    }
+
+    private void SetPicked(Guid id, bool value)
+    {
+        if (value)
+            picked.Add(id);
+        else
+            picked.Remove(id);
+    }
+
+    private void SelectAllShown()
+    {
+        foreach (var p in Shown)
+            picked.Add(p.Id);
+    }
+
+    private async Task AddPickedAsync()
+    {
+        // Ordre d'inscription = ordre de la liste affichée.
+        Session.Add(GameId, Available.Where(p => picked.Contains(p.Id)).Select(p => p.Id).ToList());
+        picked.Clear();
+        search = "";
+        if (!Available.Any())
+            showPicker = false;
+        await OnChanged.InvokeAsync();
+    }
+
+    /// <summary>Jeux avec réserve : on peut y forcer la présence d'un joueur.</summary>
+    private bool HasReserve => GameId is MiniGames.RandomFiveId or MiniGames.DodgeballId;
+
+    private async Task ToggleForcedAsync(Guid id)
+    {
+        Session.ToggleForced(GameId, id);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task RemoveAsync(Guid id)
+    {
+        Session.Remove(GameId, id);
+        await OnChanged.InvokeAsync();
+    }
+}

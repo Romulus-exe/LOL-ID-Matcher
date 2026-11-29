@@ -5,9 +5,14 @@
 }
 
 /* L'en-tête reste sombre dans les deux thèmes, comme la barre du client LoL. */
+/* Collé en haut de l'écran : les onglets restent accessibles quand on fait défiler la liste. */
 .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 1020;
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 0.9rem;
     padding: 0.9rem 1.5rem;
     background: linear-gradient(180deg, #091428 0%, #010a13 100%);
@@ -33,6 +38,56 @@
     text-transform: uppercase;
     letter-spacing: 0.1em;
     color: #a09b8c;
+}
+
+/* Onglets façon barre de navigation du client (JOUER / COLLECTION…). */
+.app-tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: 1.5rem;
+    align-self: center;
+}
+
+    /* NavLink est un composant enfant : ::deep pour atteindre son <a>. */
+    .app-tabs ::deep .app-tab {
+        position: relative;
+        padding: 0.3rem 0.8rem;
+        font-family: var(--lol-font-display);
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: #a09b8c;
+        text-decoration: none;
+        transition: color 0.15s ease;
+    }
+
+        .app-tabs ::deep .app-tab:hover {
+            color: #f0e6d2;
+        }
+
+        .app-tabs ::deep .app-tab.active {
+            color: #f0e6d2;
+            text-shadow: 0 0 8px rgba(200, 170, 110, 0.45);
+        }
+
+            .app-tabs ::deep .app-tab.active::after {
+                content: "";
+                position: absolute;
+                left: 0.8rem;
+                right: 0.8rem;
+                bottom: -0.15rem;
+                height: 2px;
+                background: linear-gradient(90deg, transparent, #c8aa6e 20%, #c89b3c 80%, transparent);
+                box-shadow: 0 0 6px rgba(200, 155, 60, 0.6);
+            }
+
+@media (max-width: 600px) {
+    .app-tabs {
+        order: 3;
+        width: 100%;
+        margin-left: -0.8rem;
+    }
 }
 
 .theme-toggle {

@@ -1,0 +1,176 @@
+@* 🪓 Ouga Bouga Machette : tournoi à élimination directe en 1v1, joueurs placés au hasard. *@
+@inject MiniGameSession Session
+
+<PlayerRoster GameId="@MiniGames.OugaBougaId" Players="Players" OnChanged="OnChanged" />
+
+<div class="game-actions">
+    @if (confirmRedraw)
+    {
+        <span class="game-note">Le tableau en cours et ses résultats seront perdus.</span>
+        <button type="button" class="btn btn-danger" @onclick="Draw">Refaire le tirage</button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="() => confirmRedraw = false">Annuler</button>
+    }
+    else
+    {
+        <button type="button" class="btn btn-gold" disabled="@(!IsValid)" @onclick="DrawOrConfirm">
+            @(Tournament is null ? "Lancer le tournoi" : "Nouveau tirage")
+        </button>
+        @if (!IsValid && Roster.Count > 0)
+        {
+            <span class="game-note">
+                @MiniGames.CountRule(MiniGames.OugaBougaId) (@Roster.Count pour l'instant@(Suggestion)).
+            </span>
+        }
+        else if (IsValid && !MiniGames.IsPerfectBracket(Roster.Count))
+        {
+            var byes = MiniGames.BracketByes(Roster.Count);
+            <span class="game-note">
+                Tableau incomplet : @byes joueur@(byes > 1 ? "s" : "") tiré@(byes > 1 ? "s" : "") au sort passe@(byes > 1 ? "nt" : "")
+                directement au 2e tour. Pour un tableau parfait@(Suggestion).
+            </span>
+        }
+    }
+</div>
+
+@if (Tournament is not null)
+{
+    @if (Tournament.Champion is { } championId && Players.TryGetValue(championId, out var champion))
+    {
+        <div class="champion">
+            <span class="trophy" aria-hidden="true">🏆</span>
+            <div>
+                <span class="champion-label">Champion du tournoi</span>
+                <span class="champion-name">@MiniGames.DisplayName(champion)</span>
+            </div>
+            <div class="champion-actions">
+                @if (Session.TournamentRecorded.Count > 0)
+                {
+                    <span class="recorded-note">✓ Compté dans les participations</span>
+                    <button type="button" class="btn btn-sm btn-link p-0" @onclick="UnrecordAsync">Annuler</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Ajoute 1 tournoi joué à chaque participant"
+                            @onclick="RecordAsync">
+                        <Icon Name="check" Size="14" /> Tournoi joué
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    <p class="game-note mb-2">Clique sur le vainqueur de chaque duel pour le faire avancer. Reclique dessus pour annuler.</p>
+
+    <div class="bracket">
+        @for (var r = 0; r < Tournament.Rounds.Count; r++)
+        {
+            var round = r;
+            var matches = Tournament.Rounds[r];
+            <div class="round">
+                <h4 class="round-title">@Bracket.RoundName(matches.Count, round + 1)</h4>
+                <div class="round-matches">
+                    @for (var m = 0; m < matches.Count; m++)
+                    {
+                        var index = m;
+                        var match = matches[m];
+                        <div class="match @(match.Winner is not null ? "played" : match.IsReady ? "ready" : "waiting")">
+                            @Slot(round, index, match, match.PlayerA)
+                            @if (match.IsBye)
+                            {
+                                <div class="slot bye">Exempt</div>
+                            }
+                            else
+                            {
+                                @Slot(round, index, match, match.PlayerB)
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<Guid> Roster => Session.Roster(MiniGames.OugaBougaId);
+    private Bracket? Tournament => Session.Tournament;
+    private bool IsValid => MiniGames.AcceptsCount(MiniGames.OugaBougaId, Roster.Count);
+
+    private bool confirmRedraw;
+
+    /// <summary>Indique combien de joueurs ajouter ou retirer pour tomber sur la taille de tableau la plus proche.</summary>
+    private string Suggestion
+    {
+        get
+        {
+            var n = Roster.Count;
+            if (n < 2)
+                return $" : ajoute {2 - n} joueur{(2 - n > 1 ? "s" : "")}";
+            var above = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)n);
+            var below = above / 2;
+            return $" : ajoute {above - n} joueur{(above - n > 1 ? "s" : "")} ou retires-en {n - below}";
+        }
+    }
+
+    private RenderFragment Slot(int round, int index, BracketMatch match, Guid? playerId) => __builder =>
+    {
+        if (playerId is not { } id || !Players.TryGetValue(id, out var p))
+        {
+            <div class="slot empty">En attente…</div>
+            return;
+        }
+
+        var state = match.Winner is null ? null : match.Winner == id ? "winner" : "loser";
+        var tier = Ranks.Find(p.RankTier);
+        <button type="button" class="slot @state" disabled="@(match.IsBye || !match.IsReady)"
+                title="@(match.Winner == id ? "Annuler la victoire" : $"{MiniGames.DisplayName(p)} gagne le duel")"
+                @onclick="() => ToggleWinner(round, index, id)">
+            <span class="slot-rank">
+                @if (tier is not null)
+                {
+                    <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                }
+            </span>
+            <span class="slot-name">@MiniGames.DisplayName(p)</span>
+            @if (state == "winner")
+            {
+                <span class="slot-mark" aria-label="Vainqueur">🪓</span>
+            }
+        </button>
+    };
+
+    private void ToggleWinner(int round, int index, Guid player)
+    {
+        Tournament!.ToggleWinner(round, index, player);
+        Session.Save();
+    }
+
+    private async Task RecordAsync()
+    {
+        Session.RecordTournament();
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task UnrecordAsync()
+    {
+        Session.UnrecordTournament();
+        await OnChanged.InvokeAsync();
+    }
+
+    private void DrawOrConfirm()
+    {
+        if (Tournament?.HasResults == true)
+            confirmRedraw = true;
+        else
+            Draw();
+    }
+
+    private void Draw()
+    {
+        confirmRedraw = false;
+        Session.Tournament = Bracket.Create(Roster);
+    }
+}

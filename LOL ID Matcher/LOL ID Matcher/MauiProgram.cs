@@ -28,6 +28,9 @@ public static class MauiProgram
             new HttpClient { Timeout = TimeSpan.FromSeconds(10) },
             Path.Combine(FileSystem.AppDataDirectory, "riot-api-key.txt")));
 
+        // Joueurs inscrits aux mini-jeux et parties en cours, enregistrés à côté des joueurs
+        builder.Services.AddSingleton(new MiniGameSession(Path.Combine(FileSystem.AppDataDirectory, "mini-games.json")));
+
         builder.Services.AddMauiBlazorWebView();
 
 #if DEBUG

@@ -1,6 +1,9 @@
 ﻿@page "/"
 @inject IPlayerStore Store
 @inject IRiotAccountService Riot
+@inject MiniGameSession MiniGameSession
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 <PageTitle>LOL ID Matcher</PageTitle>
 
@@ -44,7 +47,7 @@
     }
 </section>
 
-<section class="card-panel">
+<section class="card-panel form-panel" @ref="formPanel">
     <h1 class="panel-title">@(editingId is null ? "Ajouter un joueur" : "Modifier le joueur")</h1>
 
     <form class="player-form" @onsubmit="SaveAsync">
@@ -163,6 +166,35 @@
         }
     </div>
 
+    @if (players.Count > 0)
+    {
+        @* Barre collée sous l'en-tête pendant le défilement : on voit quand un mini-jeu devient disponible en cochant. *@
+        <div class="minigame-bar">
+            <span class="minigame-label">
+                @if (SelectedCount == 0)
+                {
+                    <text>Coche des joueurs pour les ajouter à un mini-jeu :</text>
+                }
+                else
+                {
+                    <text>Ajouter les <strong>@SelectedCount</strong> coché@(SelectedCount > 1 ? "s" : "") à un mini-jeu :</text>
+                }
+            </span>
+            @foreach (var game in MiniGames.All)
+            {
+                // Grisé : impossible ; bleu : jouable (avec réserve) ; or : nombre de joueurs idéal.
+                var fit = MiniGames.Fit(game.Id, SelectedCount);
+                @* La bulle d'aide est sur l'enveloppe : un bouton désactivé n'en affiche pas. *@
+                <span title="@($"{MiniGames.DescribePlan(game.Id, SelectedCount)} ({SelectedCount} coché{(SelectedCount > 1 ? "s" : "")})")">
+                    <button type="button" class="btn btn-sm @(fit == CountFit.Possible ? "btn-opgg" : "btn-gold")" disabled="@(fit == CountFit.Invalid)"
+                            @onclick="() => AddSelectionToGame(game.Id)">
+                        <span class="emoji">@game.Emoji</span> @game.ShortName
+                    </button>
+                </span>
+            }
+        </div>
+    }
+
     @if (rankMessage is not null)
     {
         <div class="alert @rankMessageClass py-2">@rankMessage</div>
@@ -206,7 +238,7 @@
                     @foreach (var p in Filtered)
                     {
                         var tier = Ranks.Find(p.RankTier);
-                        <tr class="@RowClass(p)">
+                        <tr class="@RowClass(p)" data-player-id="@p.Id">
                             <td class="col-check">
                                 <input type="checkbox" class="form-check-input" checked="@p.Selected"
                                        title="Cocher pour le 5v5"
@@ -280,6 +312,9 @@
     private string? errorMessage;
     private string? warningMessage;
     private bool isSaving;
+    private ElementReference formPanel;
+    private bool revealForm;
+    private Guid? revealRowId;
 
     private bool isRefreshingRanks;
     private string refreshProgress = "";
@@ -471,6 +506,11 @@
         ResetForm();
         warningMessage = warning;
         await ReloadAsync();
+
+        // Après une modification, on redescend jusqu'à la ligne du joueur (pas après un ajout,
+        // pour pouvoir enchaîner les saisies dans le formulaire).
+        if (existing is not null)
+            revealRowId = player.Id;
     }
 
     private void StartEdit(PlayerLink p)
@@ -485,6 +525,30 @@
         formRegion = p.Region;
         formRankTier = p.RankTier ?? "";
         formRankDivision = p.RankDivision ?? "";
+        revealForm = true; // le formulaire est affiché après le rendu (OnAfterRenderAsync)
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!revealForm && revealRowId is null)
+            return;
+        try
+        {
+            if (revealForm)
+            {
+                revealForm = false;
+                await JS.InvokeVoidAsync("lolUi.reveal", formPanel);
+            }
+            if (revealRowId is { } id)
+            {
+                revealRowId = null;
+                await JS.InvokeVoidAsync("lolUi.revealRow", id.ToString());
+            }
+        }
+        catch (JSException)
+        {
+            // theme.js non chargé : pas de défilement automatique.
+        }
     }
 
     private void CancelEdit() => ResetForm();
@@ -528,6 +592,15 @@
         showOnlySelected = false;
     }
 
+    // ---------- Mini-jeux ----------
+
+    /// <summary>Inscrit les joueurs cochés au mini-jeu puis ouvre l'onglet Mini-jeux sur ce jeu.</summary>
+    private void AddSelectionToGame(string gameId)
+    {
+        MiniGameSession.Add(gameId, players.Where(p => p.Selected).Select(p => p.Id));
+        Navigation.NavigateTo($"mini-jeux?jeu={Uri.EscapeDataString(gameId)}");
+    }
+
     // ---------- Rangs ----------
 
     private static void ApplyRank(PlayerLink player, RiotRankLookup rank)
@@ -537,6 +610,9 @@
         player.RankDivision = tier.HasDivisions ? rank.Division : null;
         player.LeaguePoints = tier.RiotTier is null ? null : rank.LeaguePoints;
     }
+
+    /// <summary>Limite de l'API Riot : 20 requêtes par seconde.</summary>
+    private const int RanksPerSecond = 20;
 
     private async Task RefreshRanksAsync()
     {
@@ -559,28 +635,40 @@
 
         try
         {
-            for (var i = 0; i < verified.Count; i++)
+            // L'API Riot accepte 20 requêtes par seconde : on envoie les joueurs par lots de 20
+            // en parallèle, puis on attend que la seconde soit écoulée avant le lot suivant.
+            var done = 0;
+            foreach (var batch in verified.Chunk(RanksPerSecond))
             {
-                refreshProgress = $"{i + 1}/{verified.Count}";
+                if (done > 0)
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+
+                refreshProgress = $"{done}/{verified.Count}";
                 StateHasChanged();
 
-                var p = verified[i];
-                var rank = await Riot.GetSoloRankAsync(p.Puuid!, p.Region);
-                if (rank.Status == RiotLookupStatus.Found)
+                var results = await Task.WhenAll(batch.Select(async p => (Player: p, Rank: await Riot.GetSoloRankAsync(p.Puuid!, p.Region))));
+                done += batch.Length;
+
+                foreach (var (p, rank) in results)
                 {
-                    ApplyRank(p, rank);
-                    updated.Add(p);
+                    if (rank.Status == RiotLookupStatus.Found)
+                    {
+                        ApplyRank(p, rank);
+                        updated.Add(p);
+                    }
+                    else if (rank.Status == RiotLookupStatus.NotFound)
+                    {
+                        notFound++;
+                    }
+                    else
+                    {
+                        stopReason ??= rank.Status;
+                    }
                 }
-                else if (rank.Status == RiotLookupStatus.NotFound)
-                {
-                    notFound++;
-                }
-                else
-                {
-                    // Clé expirée, limite de requêtes atteinte ou Riot injoignable : inutile de continuer.
-                    stopReason = rank.Status;
+
+                // Clé expirée, limite de requêtes atteinte ou Riot injoignable : inutile de continuer.
+                if (stopReason is not null)
                     break;
-                }
             }
 
             if (updated.Count > 0)

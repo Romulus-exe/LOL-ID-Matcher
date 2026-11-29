@@ -1,0 +1,16 @@
+@* Nombre de parties jouées par un joueur à un mini-jeu (rien s'il n'a pas encore joué). *@
+@inject MiniGameSession Session
+
+@if (Count > 0)
+{
+    <span class="played-badge" title="@Count partie@(Count > 1 ? "s" : "") jouée@(Count > 1 ? "s" : "") à ce mini-jeu">
+        @Count partie@(Count > 1 ? "s" : "")
+    </span>
+}
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public Guid PlayerId { get; set; }
+
+    private int Count => Session.PlayedCount(GameId, PlayerId);
+}

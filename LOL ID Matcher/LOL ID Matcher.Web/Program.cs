@@ -22,6 +22,9 @@ builder.Services.AddSingleton<IRiotAccountService>(new RiotAccountService(
     new HttpClient { Timeout = TimeSpan.FromSeconds(10) },
     Path.Combine(dataDir, "riot-api-key.txt")));
 
+// Joueurs inscrits aux mini-jeux et parties en cours, enregistrés à côté des joueurs
+builder.Services.AddSingleton(new MiniGameSession(Path.Combine(dataDir, "mini-games.json")));
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

@@ -1,0 +1,11 @@
+.confirm-button {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.question {
+    font-size: 0.85rem;
+    color: var(--bs-danger-text-emphasis);
+}

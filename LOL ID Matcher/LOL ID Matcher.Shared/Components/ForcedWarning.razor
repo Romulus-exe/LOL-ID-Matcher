@@ -1,0 +1,27 @@
+@* Rappel sur les joueurs épinglés, et avertissement s'il y en a plus que de places. *@
+@inject MiniGameSession Session
+
+@if (ForcedCount > 0)
+{
+    @if (Places > 0 && ForcedCount > Places)
+    {
+        <div class="alert alert-warning py-2">
+            📌 @ForcedCount joueurs épinglés pour seulement @Places places : ceux qui ont le moins joué passent en premier,
+            les autres épinglés iront en réserve.
+        </div>
+    }
+    else
+    {
+        <p class="game-note mb-2">
+            📌 @ForcedCount joueur@(ForcedCount > 1 ? "s" : "") épinglé@(ForcedCount > 1 ? "s" : "") : joue@(ForcedCount > 1 ? "nt" : "")
+            forcément au prochain tirage.
+        </p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+
+    private int ForcedCount => Session.Forced(GameId).Count;
+    private int Places => MiniGames.Plan(GameId, Session.Roster(GameId).Count).GameSizes.Sum();
+}

@@ -1,0 +1,12 @@
+@* 📌 à côté d'un joueur dont la présence est forcée dans ce mini-jeu. *@
+@inject MiniGameSession Session
+
+@if (Session.IsForced(GameId, PlayerId))
+{
+    <span class="forced-badge" title="Présence forcée : ne passe jamais en réserve">📌</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public Guid PlayerId { get; set; }
+}

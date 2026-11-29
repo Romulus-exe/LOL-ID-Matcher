@@ -1,0 +1,60 @@
+@* Suivi du nombre de parties jouées par joueur pour un mini-jeu. *@
+@inject MiniGameSession Session
+
+<div class="participation">
+    <div class="participation-header">
+        <h3 class="panel-subtitle mb-0">Participations <span class="count">@Rows.Count</span></h3>
+        <ConfirmButton Label="Remettre à zéro" Question="Effacer le nombre de parties jouées de tous les joueurs pour ce jeu ?"
+                       Disabled="@(Rows.Count == 0)" OnConfirm="ResetAsync" />
+    </div>
+
+    @if (Rows.Count == 0)
+    {
+        <p class="empty">
+            Aucune partie comptée pour l'instant. Après chaque partie, clique sur « @(GameId == MiniGames.OugaBougaId ? "Tournoi joué" : "Partie jouée") ».
+        </p>
+    }
+    else
+    {
+        var max = Rows.Max(r => r.Count);
+        <ul class="participation-list">
+            @foreach (var (player, count) in Rows)
+            {
+                var tier = Ranks.Find(player.RankTier);
+                var inRoster = Session.Roster(GameId).Contains(player.Id);
+                var tooltip = inRoster ? $"{player.RiotId} · inscrit à ce jeu" : player.RiotId;
+                <li class="@(inRoster ? "in-roster" : null)" title="@tooltip">
+                    <span class="p-rank">
+                        @if (tier is not null)
+                        {
+                            <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                        }
+                    </span>
+                    <span class="p-name">@MiniGames.DisplayName(player)</span>
+                    <span class="p-bar"><span style="width: @((100 * count / max).ToString())%"></span></span>
+                    <span class="p-count">@count</span>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    /// <summary>Joueurs ayant joué, du plus au moins de parties.</summary>
+    private List<(PlayerLink Player, int Count)> Rows => Session.Played(GameId)
+        .Where(c => Players.ContainsKey(c.Key))
+        .Select(c => (Players[c.Key], c.Value))
+        .OrderByDescending(r => r.Item2)
+        .ThenBy(r => MiniGames.DisplayName(r.Item1), StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private async Task ResetAsync()
+    {
+        Session.ResetPlayed(GameId);
+        await OnChanged.InvokeAsync();
+    }
+}

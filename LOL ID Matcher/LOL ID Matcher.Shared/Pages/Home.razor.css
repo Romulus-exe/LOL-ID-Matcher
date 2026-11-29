@@ -1,27 +1,11 @@
-/* Couleurs via les variables Bootstrap : s'adaptent automatiquement au thème clair/sombre. */
-
-.card-panel {
-    position: relative;
-    background: var(--bs-body-bg);
-    border: 1px solid var(--bs-border-color);
-    border-top: 2px solid var(--lol-accent);
-    border-radius: 2px;
-    padding: 1.25rem 1.5rem;
-    margin-bottom: 1.5rem;
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
-}
-
-.panel-title {
-    font-family: var(--lol-font-display);
-    font-size: 1.1rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--bs-heading-color);
-    margin-bottom: 1rem;
-}
+﻿/* Couleurs via les variables Bootstrap : s'adaptent automatiquement au thème clair/sombre. */
 
 /* ---------- Formulaire ---------- */
+
+/* Quand on défile jusqu'au formulaire, il s'arrête sous l'en-tête collant. */
+.form-panel {
+    scroll-margin-top: 5.5rem;
+}
 
 .player-form {
     display: grid;
@@ -108,17 +92,34 @@
         color: var(--bs-success-text-emphasis);
     }
 
-.count {
-    display: inline-block;
-    margin-left: 0.35rem;
-    padding: 0.05rem 0.5rem;
-    font-size: 0.8rem;
-    border-radius: 999px;
-    font-family: var(--lol-font-body);
-    letter-spacing: 0;
-    background: rgba(200, 155, 60, 0.18);
-    color: var(--lol-accent);
-    vertical-align: middle;
+/* Barre « Ajouter à un mini-jeu » (visible quand des joueurs sont cochés). */
+.minigame-bar {
+    position: sticky;
+    top: calc(var(--lol-header-height, 3.5rem) + 0.5rem);
+    z-index: 10;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-left: 3px solid var(--lol-gold-2);
+    border-radius: 2px;
+    /* Fond opaque : la liste défile dessous. */
+    background: linear-gradient(rgba(200, 155, 60, 0.08), rgba(200, 155, 60, 0.08)), var(--bs-body-bg);
+}
+
+.minigame-label {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--bs-secondary-color);
+    margin-right: 0.25rem;
+}
+
+.minigame-bar .emoji {
+    text-transform: none;
 }
 
 .empty {
@@ -134,9 +135,19 @@
         --bs-table-bg-state: rgba(200, 155, 60, 0.14);
     }
 
+    /* Ligne qui vient d'être modifiée : bref éclat doré. */
+    .player-table tr.flash > td {
+        animation: row-flash 2s ease-out;
+    }
+
     .player-table tr.editing > td {
         --bs-table-bg-state: rgba(83, 131, 232, 0.14);
     }
+
+@keyframes row-flash {
+    0%, 25% { background-color: rgba(200, 155, 60, 0.38); }
+    100% { background-color: transparent; }
+}
 
 .col-check {
     width: 3.5rem;

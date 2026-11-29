@@ -1,0 +1,170 @@
+/* ---------- Champion ---------- */
+
+.champion {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.9rem 1.2rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--lol-gold-2);
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(200, 155, 60, 0.22), transparent 70%);
+    box-shadow: 0 0 16px rgba(200, 170, 110, 0.3);
+}
+
+.champion-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+
+.trophy {
+    font-size: 2.2rem;
+    line-height: 1;
+}
+
+.champion-label {
+    display: block;
+    font-family: var(--lol-font-display);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--bs-secondary-color);
+}
+
+.champion-name {
+    font-family: var(--lol-font-display);
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: var(--lol-accent);
+}
+
+/* ---------- Tableau ---------- */
+
+.bracket {
+    display: flex;
+    gap: 1.75rem;
+    overflow-x: auto;
+    padding-bottom: 0.5rem;
+}
+
+.round {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 210px;
+}
+
+.round-title {
+    font-family: var(--lol-font-display);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    text-align: center;
+    color: var(--bs-secondary-color);
+    padding-bottom: 0.4rem;
+    margin-bottom: 0.6rem;
+    border-bottom: 1px solid var(--lol-accent);
+}
+
+/* Les duels de chaque tour se répartissent sur la hauteur : ils restent alignés entre les tours. */
+.round-matches {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    gap: 0.75rem;
+    flex: 1;
+}
+
+.match {
+    position: relative;
+    border: 1px solid var(--bs-border-color);
+    border-left: 3px solid var(--bs-border-color);
+    border-radius: 2px;
+    background: var(--bs-body-bg);
+}
+
+    .match.ready { border-left-color: var(--lol-blue-2); }
+    .match.played { border-left-color: var(--lol-gold-2); }
+
+    /* Trait vers le tour suivant. */
+    .round:not(:last-child) .match::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: calc(-1.75rem - 1px);
+        width: 1.75rem;
+        border-top: 1px solid var(--bs-border-color);
+    }
+
+.slot {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    width: 100%;
+    min-height: 2.2rem;
+    padding: 0.3rem 0.55rem;
+    border: 0;
+    background: transparent;
+    color: var(--bs-body-color);
+    text-align: left;
+    font-size: 0.9rem;
+}
+
+    .slot + .slot {
+        border-top: 1px solid var(--bs-border-color);
+    }
+
+button.slot:not(:disabled) {
+    cursor: pointer;
+}
+
+    button.slot:not(:disabled):hover {
+        background: var(--lol-btn-bg-hover);
+    }
+
+button.slot:disabled {
+    opacity: 1;
+}
+
+.slot.winner {
+    font-weight: 700;
+    color: var(--lol-accent-strong);
+    background: rgba(200, 155, 60, 0.16);
+}
+
+.slot.loser .slot-name {
+    color: var(--bs-secondary-color);
+    text-decoration: line-through;
+}
+
+.slot.loser .slot-rank img {
+    opacity: 0.4;
+}
+
+.slot.empty, .slot.bye {
+    color: var(--bs-secondary-color);
+    font-style: italic;
+    font-size: 0.82rem;
+}
+
+.slot-rank {
+    width: 20px;
+    flex-shrink: 0;
+}
+
+    .slot-rank img {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+    }
+
+.slot-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

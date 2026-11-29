@@ -1,0 +1,127 @@
+@* 🎴 5v5 Aléatoire : parties de 5v5 équilibrées sur l'élo (réserve si besoin), ajustables à la main. *@
+@inject MiniGameSession Session
+
+<PlayerRoster GameId="@GameId" Players="Players" OnChanged="OnChanged" />
+
+<div class="game-actions">
+    <button type="button" class="btn btn-gold" disabled="@(!Plan.IsValid)" @onclick="Balance">
+        @(Set is null ? "Équilibrer les équipes" : "Autre proposition")
+    </button>
+    @if (Set is not null)
+    {
+        <button type="button" class="btn btn-opgg" @onclick="RebalanceOnField"
+                title="Garde les joueurs sur le terrain et la réserve telle quelle : refait seulement les équipes pour le meilleur équilibre">
+            Rééquilibrer sans la réserve
+        </button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Effacer les équipes</button>
+    }
+    @if (!Plan.IsValid && Roster.Count > 0)
+    {
+        <span class="game-note">@MiniGames.CountRule(GameId) (@Roster.Count pour l'instant).</span>
+    }
+    else if (Plan.Reserve > 0)
+    {
+        <span class="game-note">
+            @Plan.Reserve joueur@(Plan.Reserve > 1 ? "s" : "") en réserve : ceux qui ont le moins joué passent en priorité,
+            puis l'équilibre des équipes départage.
+        </span>
+    }
+</div>
+
+<ForcedWarning GameId="@GameId" />
+
+@if (Set is not null)
+{
+    @if (UnrankedCount > 0)
+    {
+        <p class="game-note mb-2">
+            @UnrankedCount joueur@(UnrankedCount > 1 ? "s" : "") sans rang : estimé@(UnrankedCount > 1 ? "s" : "") au niveau moyen
+            du groupe (@Elo.Label(Fallback), @Fallback pts).
+        </p>
+    }
+    <GamesBoard Games="Set.Games" Reserve="Set.Reserve" Players="Players" Score="ScoreOf"
+                Badge="PlayedBadgeFragment" GameHeader="GameHeader" OnChanged="SwappedAsync" />
+}
+
+@code {
+    private const string GameId = MiniGames.RandomFiveId;
+
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<Guid> Roster => Session.Roster(GameId);
+    private MatchSet<TeamSetup>? Set => Session.RandomFive;
+    private GamePlan Plan => MiniGames.Plan(GameId, Roster.Count);
+
+    private IEnumerable<PlayerLink> RosterPlayers => Roster.Where(Players.ContainsKey).Select(id => Players[id]);
+    private int Fallback => Elo.Fallback(RosterPlayers);
+    private int UnrankedCount => RosterPlayers.Count(p => Elo.Score(p) is null);
+
+    private PlayerScore ScoreOf(PlayerLink p) => Elo.ScoreOr(p, Fallback);
+
+    private RenderFragment<Guid> PlayedBadgeFragment => id => __builder =>
+    {
+        <ForcedBadge GameId="@GameId" PlayerId="id" />
+        <PlayedBadge GameId="@GameId" PlayerId="id" />
+    };
+
+    private RenderFragment<int> GameHeader => index => __builder =>
+    {
+        <RecordMatchButton GameId="@GameId" Match="Set!.Games[index]" OnChanged="OnChanged" />
+    };
+
+    private void Balance()
+    {
+        var fallback = Fallback;
+        int Value(Guid id) => Elo.ScoreOr(Players[id], fallback).Value;
+
+        // Une seule partie sans réserve : on évite de reproposer les mêmes équipes.
+        var current = Set is { Games.Count: 1, Reserve.Count: 0 } ? Set.Games[0].TeamA : null;
+        var (games, reserve) = TeamBalancer.BalanceGames(Roster, Plan.Games, MiniGames.FiveVsFiveSize, Value,
+            played: id => Session.PlayedCount(GameId, id), current: current, forced: Session.Forced(GameId));
+
+        Session.RandomFive = new MatchSet<TeamSetup>
+        {
+            // Meilleurs joueurs en haut de chaque équipe.
+            Games = games.Select(g =>
+            {
+                var match = new TeamSetup();
+                match.Set(g.TeamA.OrderByDescending(Value), g.TeamB.OrderByDescending(Value));
+                return match;
+            }).ToList(),
+            Reserve = reserve.OrderByDescending(Value).ToList(),
+        };
+        Session.Save();
+    }
+
+    /// <summary>
+    /// Refait les équipes avec les seuls joueurs sur le terrain (répartis entre toutes les parties) ;
+    /// la réserve ne bouge pas. Utile après des échanges manuels avec la réserve.
+    /// </summary>
+    private void RebalanceOnField()
+    {
+        var set = Set!;
+        var fallback = Fallback;
+        int Value(Guid id) => Elo.ScoreOr(Players[id], fallback).Value;
+
+        var onField = set.Games.SelectMany(g => g.AllPlayers).ToList();
+        var current = set.Games.Count == 1 ? set.Games[0].TeamA : null;
+        var (games, _) = TeamBalancer.BalanceGames(onField, set.Games.Count, MiniGames.FiveVsFiveSize, Value, current: current);
+
+        set.Games = games.Select(g =>
+        {
+            var match = new TeamSetup();
+            match.Set(g.TeamA.OrderByDescending(Value), g.TeamB.OrderByDescending(Value));
+            return match;
+        }).ToList();
+        Session.Save();
+    }
+
+    private async Task SwappedAsync()
+    {
+        Session.Save();
+        await OnChanged.InvokeAsync();
+    }
+
+    private void Reset() => Session.ResetGame(GameId);
+}

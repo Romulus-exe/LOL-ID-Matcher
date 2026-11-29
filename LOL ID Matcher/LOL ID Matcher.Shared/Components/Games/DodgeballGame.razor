@@ -1,0 +1,171 @@
+@* 🏃🏻‍♀️ Dodgeball : parties de 6 (1v5, rotation du joueur seul) ou de 10 (5v5), réserve si besoin. Équipes au hasard. *@
+@inject MiniGameSession Session
+
+<PlayerRoster GameId="@GameId" Players="Players" OnChanged="OnChanged" />
+
+<div class="game-actions">
+    <button type="button" class="btn btn-gold" disabled="@(!Plan.IsValid)" @onclick="Draw">
+        @(Set is null ? "Tirer les équipes" : "Nouveau tirage")
+    </button>
+    @if (!Plan.IsValid && Roster.Count > 0)
+    {
+        <span class="game-note">@MiniGames.CountRule(GameId) (@Roster.Count pour l'instant).</span>
+    }
+    else if (Plan.IsValid)
+    {
+        <span class="game-note">
+            @MiniGames.DescribePlan(GameId, Roster.Count)@(Plan.Reserve > 0 ? " : ceux qui ont le moins joué passent en priorité, le hasard départage" : "").
+        </span>
+    }
+</div>
+
+<ForcedWarning GameId="@GameId" />
+
+@if (Set is not null)
+{
+    <GamesBoard Games="Set.Games" Reserve="Set.Reserve" Players="Players" TeamTitle="TeamTitle"
+                Badge="PlayerBadge" GameHeader="GameHeader" OnChanged="SwappedAsync" />
+}
+
+@code {
+    private const string GameId = MiniGames.DodgeballId;
+
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<Guid> Roster => Session.Roster(GameId);
+    private MatchSet<DodgeballSetup>? Set => Session.Dodgeball;
+    private GamePlan Plan => MiniGames.Plan(GameId, Roster.Count);
+
+    /// <summary>Dernier message de rotation, par partie.</summary>
+    private readonly Dictionary<int, string> rotationMessages = new();
+
+    private static string TeamTitle(TeamSetup game, bool isA) =>
+        game is DodgeballSetup { IsOneVsFive: true }
+            ? (isA ? "Seul contre tous" : "Les cinq")
+            : (isA ? "Équipe bleue" : "Équipe rouge");
+
+    private RenderFragment<Guid> PlayerBadge => id => __builder =>
+    {
+        var game = Set!.Games.FirstOrDefault(g => g.IsOneVsFive && g.TeamB.Contains(id));
+        if (game is not null && game.HasBeenSolo.Contains(id))
+        {
+            <span class="solo-badge" title="Déjà passé seul pendant ce tour de rotation">✓ déjà seul</span>
+        }
+        <ForcedBadge GameId="@GameId" PlayerId="id" />
+        <PlayedBadge GameId="@GameId" PlayerId="id" />
+    };
+
+    private RenderFragment<int> GameHeader => index => __builder =>
+    {
+        var game = Set!.Games[index];
+        <span class="game-kind">@(game.IsOneVsFive ? "1v5" : "5v5")</span>
+        @if (game.IsOneVsFive)
+        {
+            <button type="button" class="btn btn-sm btn-opgg" @onclick="() => Rotate(index)">
+                <Icon Name="refresh" Size="14" /> Faire tourner
+            </button>
+        }
+        <RecordMatchButton GameId="@GameId" Match="game" OnChanged="OnChanged" />
+
+        @if (game.IsOneVsFive)
+        {
+            <div class="rotation">
+                @if (rotationMessages.TryGetValue(index, out var message))
+                {
+                    <div class="alert alert-success py-1 px-2 mb-2">@message</div>
+                }
+                <span class="rotation-label">
+                    Rotation @(game.Cycle > 1 ? $"(tour {game.Cycle})" : "") · @game.HasBeenSolo.Count / @game.RotationOrder.Count passés seuls
+                </span>
+                <ol class="rotation-track">
+                    @foreach (var id in game.RotationOrder)
+                    {
+                        if (!Players.TryGetValue(id, out var p))
+                            continue;
+                        var state = game.TeamA.Contains(id) ? "current" : game.HasBeenSolo.Contains(id) ? "done" : "next";
+                        <li class="step @state" title="@(state == "current" ? "Seul en ce moment" : state == "done" ? "Déjà passé seul" : "Pas encore passé seul")">
+                            @(state == "current" ? "🎯" : state == "done" ? "✓" : "·") @MiniGames.DisplayName(p)
+                        </li>
+                    }
+                </ol>
+            </div>
+        }
+    };
+
+    private void Draw()
+    {
+        rotationMessages.Clear();
+        // Ceux qui ont le moins joué passent en priorité ; parmi les ex æquo, tirage au sort.
+        var playing = Plan.GameSizes.Sum();
+        var (mustPlay, candidates, mustReserve) = TeamBalancer.SplitByPriority(Roster, playing, id => Session.PlayedCount(GameId, id), Session.Forced(GameId));
+        var drawn = candidates.ToArray();
+        Random.Shared.Shuffle(drawn);
+        var onField = mustPlay.Concat(drawn.Take(playing - mustPlay.Count)).ToArray();
+        Random.Shared.Shuffle(onField);
+        var order = onField.Concat(drawn.Skip(playing - mustPlay.Count)).Concat(mustReserve).ToArray();
+
+        var set = new MatchSet<DodgeballSetup>();
+        var next = 0;
+        foreach (var size in Plan.GameSizes)
+        {
+            var players = order.Skip(next).Take(size).ToList();
+            next += size;
+            var game = new DodgeballSetup();
+            if (size == MiniGames.OneVsFiveSize)
+            {
+                // L'ordre de passage seul est celui du tirage ; le premier commence seul.
+                game.RotationOrder.AddRange(players);
+                game.Set([players[0]], players.Skip(1));
+                game.HasBeenSolo.Add(players[0]);
+            }
+            else
+            {
+                game.Set(players.Take(size / 2), players.Skip(size / 2));
+            }
+            set.Games.Add(game);
+        }
+        set.Reserve = order.Skip(next).ToList();
+
+        Session.Dodgeball = set;
+        Session.Save();
+    }
+
+    /// <summary>Le joueur seul rejoint les cinq ; le prochain joueur pas encore passé seul prend sa place.</summary>
+    private void Rotate(int index)
+    {
+        var s = Set!.Games[index];
+        var current = s.TeamA[0];
+        var next = s.RotationOrder.FirstOrDefault(id => !s.HasBeenSolo.Contains(id));
+
+        var newCycle = next == Guid.Empty;
+        if (newCycle)
+        {
+            // Tout le monde est passé seul : nouveau tour, en reprenant l'ordre après le joueur actuel.
+            s.HasBeenSolo.Clear();
+            s.Cycle++;
+            var position = s.RotationOrder.IndexOf(current);
+            next = s.RotationOrder[(position + 1) % s.RotationOrder.Count];
+        }
+
+        s.TeamB[s.TeamB.IndexOf(next)] = current;
+        s.TeamA[0] = next;
+        s.HasBeenSolo.Add(next);
+        Session.Save();
+
+        var name = Players.TryGetValue(next, out var p) ? MiniGames.DisplayName(p) : "?";
+        rotationMessages[index] = newCycle
+            ? $"Tout le monde est passé seul : nouveau tour ! ➜ {name} passe seul."
+            : $"➜ {name} passe seul.";
+    }
+
+    private async Task SwappedAsync()
+    {
+        // Échange manuel (entre équipes, parties ou avec la réserve) : on remet chaque rotation d'accord.
+        rotationMessages.Clear();
+        foreach (var game in Set!.Games)
+            game.SyncRotation();
+        Session.Save();
+        await OnChanged.InvokeAsync();
+    }
+}

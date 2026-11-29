@@ -291,6 +291,89 @@ a, .btn-link {
     --bs-btn-hover-border-color: #e84057;
 }
 
+/* ---------- Panneaux (partagés entre les pages) ---------- */
+
+.card-panel {
+    position: relative;
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    border-top: 2px solid var(--lol-accent);
+    border-radius: 2px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+}
+
+.panel-title {
+    font-family: var(--lol-font-display);
+    font-size: 1.1rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bs-heading-color);
+    margin-bottom: 1rem;
+}
+
+.count {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.5rem;
+    font-size: 0.8rem;
+    border-radius: 999px;
+    font-family: var(--lol-font-body);
+    letter-spacing: 0;
+    background: rgba(200, 155, 60, 0.18);
+    color: var(--lol-accent);
+    vertical-align: middle;
+}
+
+/* Sous-titre de section (dans un panneau). */
+.panel-subtitle {
+    font-family: var(--lol-font-display);
+    font-size: 0.9rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bs-heading-color);
+}
+
+/* ---------- Mini-jeux (partagé entre les jeux) ---------- */
+
+.game-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+/* Nombre de parties jouées par un joueur à un mini-jeu. */
+.played-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    color: var(--lol-accent);
+    background: rgba(200, 155, 60, 0.16);
+}
+
+.forced-badge {
+    font-size: 0.75rem;
+    line-height: 1;
+}
+
+.recorded-note {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--bs-success-text-emphasis);
+}
+
+.game-note {
+    font-size: 0.88rem;
+    color: var(--bs-secondary-color);
+}
+
 /* ---------- Tableaux et alertes ---------- */
 
 .table {
