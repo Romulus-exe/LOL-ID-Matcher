@@ -83,13 +83,23 @@
                     continue;
                 var tier = Ranks.Find(p.RankTier);
                 var forced = Session.IsForced(GameId, id);
-                <li class="roster-chip @(forced ? "forced" : null)" title="@p.RiotId · @Ranks.Describe(p)">
+                var partner = Session.PartnerOf(GameId, id);
+                var linkClass = linkingFrom == id ? "linking" : partner is not null ? "linked" : null;
+                <li class="roster-chip @(forced ? "forced" : null) @linkClass" title="@p.RiotId · @Ranks.Describe(p)">
                     @if (tier is not null)
                     {
                         <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
                     }
                     <span>@MiniGames.DisplayName(p)</span>
                     <PlayedBadge GameId="@GameId" PlayerId="id" />
+                    @if (HasTeams)
+                    {
+                        <button type="button" class="link @(partner is not null ? "on" : null) @(linkingFrom == id ? "active" : null)"
+                                aria-pressed="@(partner is not null ? "true" : "false")"
+                                title="@LinkTitle(id, partner)" @onclick="() => LinkClickAsync(id)">
+                            <Icon Name="link" Size="14" />
+                        </button>
+                    }
                     @if (HasReserve)
                     {
                         <button type="button" class="pin @(forced ? "on" : null)" aria-pressed="@(forced ? "true" : "false")"
@@ -101,6 +111,28 @@
                 </li>
             }
         </ul>
+
+        @if (linkingFrom is { } from && Players.TryGetValue(from, out var fromPlayer))
+        {
+            <p class="link-hint">
+                <Icon Name="link" Size="14" /> Clique sur l'icône de lien d'un autre joueur pour le lier à
+                <strong>@MiniGames.DisplayName(fromPlayer)</strong>.
+                <button type="button" class="btn btn-sm btn-link p-0 ms-1" @onclick="() => linkingFrom = null">Annuler</button>
+            </p>
+        }
+        else if (HasTeams && Session.Links(GameId).Count > 0)
+        {
+            <p class="link-summary">
+                <Icon Name="link" Size="14" /> Même équipe :
+                @foreach (var link in Session.Links(GameId))
+                {
+                    if (Players.TryGetValue(link.A, out var a) && Players.TryGetValue(link.B, out var b))
+                    {
+                        <span class="link-pair">@MiniGames.DisplayName(a) + @MiniGames.DisplayName(b)</span>
+                    }
+                }
+            </p>
+        }
     }
 </div>
 
@@ -182,6 +214,47 @@
     /// <summary>Jeux avec réserve : on peut y forcer la présence d'un joueur.</summary>
     private bool HasReserve => GameId is MiniGames.RandomFiveId or MiniGames.DodgeballId;
 
+    /// <summary>Jeux en équipes : on peut y lier deux joueurs pour qu'ils jouent ensemble.</summary>
+    private bool HasTeams => GameId is MiniGames.RandomFiveId or MiniGames.DodgeballId;
+
+    /// <summary>Premier joueur choisi pour créer un lien (en attente du second).</summary>
+    private Guid? linkingFrom;
+
+    private string LinkTitle(Guid id, Guid? partner)
+    {
+        if (linkingFrom == id)
+            return "Annuler le lien en cours";
+        if (linkingFrom is not null)
+            return "Lier à ce joueur";
+        if (partner is { } other && Players.TryGetValue(other, out var p))
+            return $"Lié à {MiniGames.DisplayName(p)} (même équipe) : cliquer pour délier";
+        return "Lier à un autre joueur : ils joueront dans la même équipe";
+    }
+
+    /// <summary>
+    /// 1er clic : choisit le joueur ; 2e clic sur un autre joueur : crée le lien (même équipe).
+    /// Clic sur un joueur déjà lié (sans lien en cours) : retire son lien.
+    /// </summary>
+    private async Task LinkClickAsync(Guid id)
+    {
+        if (linkingFrom is { } from)
+        {
+            linkingFrom = null;
+            if (from != id)
+                Session.LinkPlayers(GameId, from, id);
+        }
+        else if (Session.PartnerOf(GameId, id) is not null)
+        {
+            Session.Unlink(GameId, id);
+        }
+        else
+        {
+            linkingFrom = id;
+            return;
+        }
+        await OnChanged.InvokeAsync();
+    }
+
     private async Task ToggleForcedAsync(Guid id)
     {
         Session.ToggleForced(GameId, id);
@@ -190,6 +263,8 @@
 
     private async Task RemoveAsync(Guid id)
     {
+        if (linkingFrom == id)
+            linkingFrom = null;
         Session.Remove(GameId, id);
         await OnChanged.InvokeAsync();
     }

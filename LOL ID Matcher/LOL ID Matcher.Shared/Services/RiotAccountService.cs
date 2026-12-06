@@ -20,6 +20,7 @@ public class RiotAccountService : IRiotAccountService
         ["ru"] = "ru", ["me"] = "me1", ["sg"] = "sg2", ["tw"] = "tw2", ["vn"] = "vn2",
     };
 
+    private readonly RiotRateLimiter _limiter = new();
     private readonly HttpClient _http;
     private readonly string _keyFilePath;
     private string? _apiKey;
@@ -122,12 +123,25 @@ public class RiotAccountService : IRiotAccountService
     private async Task<(RiotLookupStatus Status, HttpResponseMessage? Response)> SendAsync(
         string apiKey, string url, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("X-Riot-Token", apiKey);
-
         try
         {
-            var response = await _http.SendAsync(request, cancellationToken);
+            var response = await SendWithLimitAsync(apiKey, url, cancellationToken);
+            // Limite atteinte malgré tout (autre appli avec la même clé…) : on attend le délai indiqué et on réessaie une fois.
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(10);
+                response.Dispose();
+                if (retryAfter <= TimeSpan.FromSeconds(130))
+                {
+                    await Task.Delay(retryAfter, cancellationToken);
+                    response = await SendWithLimitAsync(apiKey, url, cancellationToken);
+                }
+                else
+                {
+                    return (RiotLookupStatus.RateLimited, null);
+                }
+            }
+
             var status = response.StatusCode switch
             {
                 HttpStatusCode.OK => RiotLookupStatus.Found,
@@ -151,6 +165,17 @@ public class RiotAccountService : IRiotAccountService
             // Délai d'attente dépassé.
             return (RiotLookupStatus.Error, null);
         }
+    }
+
+    private async Task<HttpResponseMessage> SendWithLimitAsync(string apiKey, string url, CancellationToken cancellationToken)
+    {
+        await _limiter.WaitAsync(cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("X-Riot-Token", apiKey);
+        var response = await _http.SendAsync(request, cancellationToken);
+        if (response.Headers.TryGetValues("X-App-Rate-Limit", out var values))
+            _limiter.UpdateLimits(values.FirstOrDefault());
+        return response;
     }
 
     private sealed record RiotAccountDto(string? Puuid, string? GameName, string? TagLine);

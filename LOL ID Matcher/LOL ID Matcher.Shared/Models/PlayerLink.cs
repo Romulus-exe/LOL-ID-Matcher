@@ -25,6 +25,9 @@ public class PlayerLink
 
     public int? LeaguePoints { get; set; }
 
+    /// <summary>Rôles les plus joués, du principal au secondaire (codes de <see cref="LOL_ID_Matcher.Shared.Services.Roles"/>), 2 au maximum.</summary>
+    public List<string> Roles { get; set; } = new();
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     [JsonIgnore]

@@ -29,6 +29,7 @@
 </div>
 
 <ForcedWarning GameId="@GameId" />
+<BrokenLinksWarning Links="brokenLinks" Players="Players" />
 
 @if (Set is not null)
 {
@@ -59,8 +60,12 @@
 
     private PlayerScore ScoreOf(PlayerLink p) => Elo.ScoreOr(p, Fallback);
 
+    /// <summary>Liens qu'il a fallu ignorer au dernier tirage.</summary>
+    private List<PlayerPair> brokenLinks = new();
+
     private RenderFragment<Guid> PlayedBadgeFragment => id => __builder =>
     {
+        <LinkBadge GameId="@GameId" PlayerId="id" Players="Players" />
         <ForcedBadge GameId="@GameId" PlayerId="id" />
         <PlayedBadge GameId="@GameId" PlayerId="id" />
     };
@@ -77,19 +82,15 @@
 
         // Une seule partie sans réserve : on évite de reproposer les mêmes équipes.
         var current = Set is { Games.Count: 1, Reserve.Count: 0 } ? Set.Games[0].TeamA : null;
-        var (games, reserve) = TeamBalancer.BalanceGames(Roster, Plan.Games, MiniGames.FiveVsFiveSize, Value,
-            played: id => Session.PlayedCount(GameId, id), current: current, forced: Session.Forced(GameId));
+        var draw = TeamBalancer.Solve(Roster, Shapes(Plan.Games), Value,
+            played: id => Session.PlayedCount(GameId, id), forced: Session.Forced(GameId),
+            links: Session.Links(GameId), avoidTeamA: current);
+        brokenLinks = draw.BrokenLinks;
 
         Session.RandomFive = new MatchSet<TeamSetup>
         {
-            // Meilleurs joueurs en haut de chaque équipe.
-            Games = games.Select(g =>
-            {
-                var match = new TeamSetup();
-                match.Set(g.TeamA.OrderByDescending(Value), g.TeamB.OrderByDescending(Value));
-                return match;
-            }).ToList(),
-            Reserve = reserve.OrderByDescending(Value).ToList(),
+            Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, Value)).ToList(),
+            Reserve = draw.Reserve.OrderByDescending(Value).ToList(),
         };
         Session.Save();
     }
@@ -106,15 +107,23 @@
 
         var onField = set.Games.SelectMany(g => g.AllPlayers).ToList();
         var current = set.Games.Count == 1 ? set.Games[0].TeamA : null;
-        var (games, _) = TeamBalancer.BalanceGames(onField, set.Games.Count, MiniGames.FiveVsFiveSize, Value, current: current);
+        var draw = TeamBalancer.Solve(onField, Shapes(set.Games.Count), Value,
+            links: Session.Links(GameId), avoidTeamA: current);
+        brokenLinks = draw.BrokenLinks;
 
-        set.Games = games.Select(g =>
-        {
-            var match = new TeamSetup();
-            match.Set(g.TeamA.OrderByDescending(Value), g.TeamB.OrderByDescending(Value));
-            return match;
-        }).ToList();
+        set.Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, Value)).ToList();
         Session.Save();
+    }
+
+    private static List<GameShape> Shapes(int games) =>
+        Enumerable.Repeat(new GameShape(MiniGames.FiveVsFiveSize / 2, MiniGames.FiveVsFiveSize / 2), games).ToList();
+
+    /// <summary>Meilleurs joueurs en haut de chaque équipe.</summary>
+    private static TeamSetup ToMatch(List<Guid> teamA, List<Guid> teamB, Func<Guid, int> value)
+    {
+        var match = new TeamSetup();
+        match.Set(teamA.OrderByDescending(value), teamB.OrderByDescending(value));
+        return match;
     }
 
     private async Task SwappedAsync()
@@ -123,5 +132,9 @@
         await OnChanged.InvokeAsync();
     }
 
-    private void Reset() => Session.ResetGame(GameId);
+    private void Reset()
+    {
+        brokenLinks = new();
+        Session.ResetGame(GameId);
+    }
 }

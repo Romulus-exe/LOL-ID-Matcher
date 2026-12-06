@@ -98,6 +98,26 @@
                 }
             </select>
         </div>
+        <div class="field field-roles">
+            <span class="field-label">Rôles <span class="hint">(1er clic : principal · 2e : secondaire)</span></span>
+            <div class="role-picker" role="group" aria-label="Rôles du joueur">
+                @foreach (var role in Roles.All)
+                {
+                    var rank = FormRoleRank(role.Code);
+                    <button type="button" class="role-option @(rank == 1 ? "main" : rank == 2 ? "second" : null)"
+                            aria-pressed="@(rank > 0 ? "true" : "false")"
+                            title="@(rank == 1 ? "Rôle principal" : rank == 2 ? "Rôle secondaire" : "Choisir") : @role.Label"
+                            @onclick="() => ToggleFormRole(role.Code)">
+                        <Icon Name="@($"role-{role.Code}")" Size="18" />
+                        <span>@role.Label</span>
+                        @if (rank > 0)
+                        {
+                            <span class="role-rank">@rank</span>
+                        }
+                    </button>
+                }
+            </div>
+        </div>
         <div class="field field-actions">
             <button type="submit" class="btn btn-gold" disabled="@isSaving">
                 @(isSaving ? "Vérification…" : editingId is null ? "Ajouter" : "Enregistrer")
@@ -230,7 +250,7 @@
                         <th class="col-check" title="Cocher pour le 5v5">5v5</th>
                         <th>Discord</th>
                         <th>Riot ID</th>
-                        <th>Région</th>
+                        <th>Rôles</th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
@@ -265,7 +285,27 @@
                                     </span>
                                 </div>
                             </td>
-                            <td><span class="region">@p.Region.ToUpperInvariant()</span></td>
+                            <td>
+                                @if (p.Roles.Count == 0)
+                                {
+                                    <span class="no-role">—</span>
+                                }
+                                else
+                                {
+                                    <span class="roles">
+                                        @for (var i = 0; i < p.Roles.Count; i++)
+                                        {
+                                            if (Roles.Find(p.Roles[i]) is { } role)
+                                            {
+                                                <span class="role @(i == 0 ? "main" : "second")" title="@(i == 0 ? "Rôle principal" : "Rôle secondaire") : @role.Label"
+                                                      aria-label="@role.Label">
+                                                    <Icon Name="@($"role-{role.Code}")" Size="@(i == 0 ? 20 : 16)" />
+                                                </span>
+                                            }
+                                        }
+                                    </span>
+                                }
+                            </td>
                             <td class="text-end actions">
                                 @if (p.Id == confirmDeleteId)
                                 {
@@ -309,6 +349,8 @@
     private string formRegion = "euw";
     private string formRankTier = "";
     private string formRankDivision = "";
+    private string formRole1 = "";
+    private string formRole2 = "";
     private string? errorMessage;
     private string? warningMessage;
     private bool isSaving;
@@ -473,6 +515,7 @@
             Discord = discord,
             Region = formRegion,
             Puuid = puuid,
+            Roles = FormRoles(),
         };
 
         if (fetchedRank is not null)
@@ -525,6 +568,8 @@
         formRegion = p.Region;
         formRankTier = p.RankTier ?? "";
         formRankDivision = p.RankDivision ?? "";
+        formRole1 = p.Roles.ElementAtOrDefault(0) ?? "";
+        formRole2 = p.Roles.ElementAtOrDefault(1) ?? "";
         revealForm = true; // le formulaire est affiché après le rendu (OnAfterRenderAsync)
     }
 
@@ -572,7 +617,50 @@
         formDiscord = "";
         formRankTier = "";
         formRankDivision = "";
+        formRole1 = "";
+        formRole2 = "";
         // On garde la dernière région choisie pour enchaîner les ajouts.
+    }
+
+    /// <summary>Rôles choisis dans le formulaire (le secondaire n'a de sens qu'avec un principal).</summary>
+    private List<string> FormRoles()
+    {
+        var roles = new List<string>();
+        if (Roles.Find(formRole1) is not null)
+        {
+            roles.Add(formRole1);
+            if (Roles.Find(formRole2) is not null && formRole2 != formRole1)
+                roles.Add(formRole2);
+        }
+        return roles;
+    }
+
+    // ---------- Rôles (saisis à la main) ----------
+
+    /// <summary>1 = rôle principal, 2 = secondaire, 0 = non choisi.</summary>
+    private int FormRoleRank(string code) => formRole1 == code ? 1 : formRole2 == code ? 2 : 0;
+
+    /// <summary>Premier rôle cliqué = principal, deuxième = secondaire ; recliquer un rôle le retire.</summary>
+    private void ToggleFormRole(string code)
+    {
+        if (formRole1 == code)
+        {
+            // Le secondaire devient principal.
+            formRole1 = formRole2;
+            formRole2 = "";
+        }
+        else if (formRole2 == code)
+        {
+            formRole2 = "";
+        }
+        else if (formRole1.Length == 0)
+        {
+            formRole1 = code;
+        }
+        else
+        {
+            formRole2 = code;
+        }
     }
 
     // ---------- Sélection 5v5 ----------

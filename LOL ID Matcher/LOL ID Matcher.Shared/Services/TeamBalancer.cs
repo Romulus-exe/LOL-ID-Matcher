@@ -1,320 +1,308 @@
-using System.Numerics;
-
 namespace LOL_ID_Matcher.Shared.Services;
 
-/// <summary>Répartit des joueurs en deux équipes, au hasard ou en équilibrant leurs points.</summary>
+/// <summary>Forme d'une partie : nombre de joueurs de chaque équipe (5v5 = 5 et 5, 1v5 = 1 et 5).</summary>
+public sealed record GameShape(int SizeA, int SizeB);
+
+/// <summary>Deux joueurs liés : ils jouent dans la même équipe (ou restent ensemble en réserve).</summary>
+public sealed record PlayerPair(Guid A, Guid B)
+{
+    public bool Contains(Guid id) => A == id || B == id;
+    public Guid Other(Guid id) => A == id ? B : A;
+}
+
+/// <summary>Résultat d'une répartition.</summary>
+/// <param name="BrokenLinks">Liens qu'il a fallu ignorer (pas assez de joueurs seuls pour compléter les équipes).</param>
+public sealed record TeamDraw(
+    List<(List<Guid> TeamA, List<Guid> TeamB)> Games,
+    List<Guid> Reserve,
+    List<PlayerPair> BrokenLinks);
+
+/// <summary>
+/// Répartit des joueurs en parties (deux équipes chacune) et réserve. Les règles, par ordre d'importance :
+/// <list type="number">
+/// <item>deux joueurs liés restent dans la même équipe (ou ensemble en réserve) ;</item>
+/// <item>les joueurs épinglés jouent, puis ceux qui ont le moins joué : personne sur le terrain n'a joué plus
+/// qu'un joueur en réserve ;</item>
+/// <item>les équipes de chaque partie sont les plus équilibrées possible (si des points sont fournis) ;</item>
+/// <item>à égalité, le hasard : deux tirages donnent des propositions différentes.</item>
+/// </list>
+/// Méthode : on manipule des « blocs » (un joueur seul ou une paire liée) et on améliore une répartition
+/// de départ par échanges de blocs de même taille, depuis plusieurs départs au hasard.
+/// </summary>
 public static class TeamBalancer
 {
-    /// <summary>Écart toléré (en points cumulés) par rapport à la meilleure répartition pour proposer de la variété.</summary>
+    /// <summary>Écart toléré (points cumulés) par rapport à la meilleure répartition trouvée, pour varier les propositions.</summary>
     private const int Tolerance = 100;
 
-    /// <summary>Au-delà, la recherche exhaustive devient trop longue : on passe à une répartition gloutonne.</summary>
-    private const int MaxExhaustivePlayers = 20;
+    /// <summary>Pénalité d'un joueur sur le terrain qui a plus joué qu'un joueur en réserve : passe avant tout équilibre.</summary>
+    private const long FairnessPenalty = 1_000_000;
 
-    /// <summary>Tirage au sort : la première équipe reçoit <paramref name="sizeA"/> joueurs.</summary>
-    public static (List<Guid> TeamA, List<Guid> TeamB) Random(IReadOnlyList<Guid> players, int sizeA)
+    private const int Restarts = 12;
+
+    public static TeamDraw Solve(
+        IReadOnlyList<Guid> players,
+        IReadOnlyList<GameShape> games,
+        Func<Guid, int>? score = null,
+        Func<Guid, int>? played = null,
+        IReadOnlyCollection<Guid>? forced = null,
+        IEnumerable<PlayerPair>? links = null,
+        IReadOnlyCollection<Guid>? avoidTeamA = null)
     {
-        var shuffled = players.ToArray();
-        System.Random.Shared.Shuffle(shuffled);
-        return (shuffled.Take(sizeA).ToList(), shuffled.Skip(sizeA).ToList());
-    }
+        var rng = Random.Shared;
+        var teamCount = games.Count * 2;
+        var capacities = games.SelectMany(g => new[] { g.SizeA, g.SizeB }).ToArray();
 
-    /// <summary>
-    /// Propose deux équipes de même taille dont les points cumulés sont les plus proches possible.
-    /// Le choix est tiré au hasard parmi les répartitions quasi optimales, en évitant <paramref name="current"/>
-    /// pour qu'un nouvel appel donne une autre proposition.
-    /// </summary>
-    public static (List<Guid> TeamA, List<Guid> TeamB) Balance(
-        IReadOnlyList<Guid> players, Func<Guid, int> score, IReadOnlyCollection<Guid>? current = null)
-    {
-        var n = players.Count;
-        if (n < 2)
-            return (players.ToList(), new List<Guid>());
-        if (n > MaxExhaustivePlayers)
-            return Greedy(players, score);
+        // ---------- Blocs ----------
+        var present = players.ToHashSet();
+        var pairs = (links ?? Enumerable.Empty<PlayerPair>())
+            .Where(l => l.A != l.B && present.Contains(l.A) && present.Contains(l.B))
+            .ToList();
+        var inPair = new HashSet<Guid>();
+        var validPairs = new List<PlayerPair>();
+        foreach (var pair in pairs)
+            if (!inPair.Contains(pair.A) && !inPair.Contains(pair.B))
+            {
+                validPairs.Add(pair);
+                inPair.Add(pair.A);
+                inPair.Add(pair.B);
+            }
 
-        var half = n / 2;
-        var scores = players.Select(score).ToArray();
-        var total = scores.Sum();
-
-        // Le joueur 0 est toujours dans l'équipe A : chaque répartition n'est comptée qu'une fois.
-        var candidates = new List<(int Mask, int Diff)>();
-        for (var mask = 1; mask < 1 << n; mask += 2)
+        // Chaque équipe de taille impaire a besoin d'au moins un joueur seul : à défaut, on défait des liens.
+        var broken = new List<PlayerPair>();
+        var singlesNeeded = capacities.Count(c => c % 2 == 1);
+        var singles = players.Count(p => !inPair.Contains(p));
+        while (singles < singlesNeeded && validPairs.Count > 0)
         {
-            if (BitOperations.PopCount((uint)mask) != half)
-                continue;
-            var sumA = 0;
-            for (var i = 0; i < n; i++)
-                if ((mask & (1 << i)) != 0)
-                    sumA += scores[i];
-            candidates.Add((mask, Math.Abs(total - 2 * sumA)));
+            var pair = validPairs[^1];
+            validPairs.RemoveAt(validPairs.Count - 1);
+            broken.Add(pair);
+            singles += 2;
         }
 
-        var currentMask = current is null ? (int?)null : NormalizedMask(players, current);
-        var pool = candidates.Where(c => c.Mask != currentMask).ToList();
-        if (pool.Count == 0)
-            pool = candidates;
+        int Priority(Guid id) => forced?.Contains(id) == true ? -1 : played?.Invoke(id) ?? 0;
+        int Score(Guid id) => score?.Invoke(id) ?? 0;
 
-        var best = pool.Min(c => c.Diff);
-        var near = pool.Where(c => c.Diff <= best + Tolerance).ToList();
-        var chosen = near[System.Random.Shared.Next(near.Count)].Mask;
+        var units = new List<Unit>();
+        var paired = validPairs.SelectMany(p => new[] { p.A, p.B }).ToHashSet();
+        foreach (var pair in validPairs)
+            units.Add(new Unit([pair.A, pair.B], Score(pair.A) + Score(pair.B), Math.Min(Priority(pair.A), Priority(pair.B))));
+        foreach (var id in players.Where(p => !paired.Contains(p)))
+            units.Add(new Unit([id], Score(id), Priority(id)));
 
-        var teamA = new List<Guid>();
-        var teamB = new List<Guid>();
-        for (var i = 0; i < n; i++)
-            ((chosen & (1 << i)) != 0 ? teamA : teamB).Add(players[i]);
+        // ---------- Recherche ----------
+        var results = new List<(int[] Assignment, long Cost)>();
+        for (var restart = 0; restart < Restarts; restart++)
+        {
+            var assignment = InitialPacking(units, capacities, rng);
+            var cost = Cost(units, assignment, teamCount);
+            var iterations = 250 * units.Count;
+            for (var it = 0; it < iterations; it++)
+            {
+                if (!TryMove(units, assignment, teamCount, rng, out var undo))
+                    continue;
+                var next = Cost(units, assignment, teamCount);
+                if (next <= cost)
+                    cost = next;
+                else
+                    undo();
+            }
+            results.Add((assignment, cost));
+        }
 
-        // Côté bleu / rouge au hasard.
-        return System.Random.Shared.Next(2) == 0 ? (teamA, teamB) : (teamB, teamA);
+        // Une solution parmi les meilleures, si possible différente de l'équipe actuelle.
+        var best = results.Min(r => r.Cost);
+        var near = results.Where(r => r.Cost <= best + Tolerance).ToList();
+        if (avoidTeamA is { Count: > 0 } && games.Count == 1)
+        {
+            var avoid = avoidTeamA.ToHashSet();
+            var different = near.Where(r => !SameSplit(units, r.Assignment, avoid)).ToList();
+            if (different.Count > 0)
+                near = different;
+        }
+        var chosen = near[rng.Next(near.Count)].Assignment;
+
+        // ---------- Résultat ----------
+        var teams = Enumerable.Range(0, teamCount).Select(_ => new List<Guid>()).ToArray();
+        var reserve = new List<Guid>();
+        for (var u = 0; u < units.Count; u++)
+            (chosen[u] < teamCount ? teams[chosen[u]] : reserve).AddRange(units[u].Members);
+
+        var draw = Enumerable.Range(0, games.Count).Select(g => (teams[2 * g], teams[2 * g + 1])).ToList();
+        return new TeamDraw(draw, reserve, broken);
+    }
+
+    private sealed record Unit(Guid[] Members, int Score, int Priority)
+    {
+        public int Size => Members.Length;
     }
 
     /// <summary>
-    /// Forme <paramref name="games"/> parties de <paramref name="gameSize"/> joueurs, chacune coupée en deux équipes
-    /// équilibrées ; les joueurs restants vont en réserve. Avec une seule partie, on teste toutes les façons de choisir
-    /// les joueurs qui jouent et on garde la plus équilibrée ; avec plusieurs, on cherche par échanges successifs
-    /// la répartition qui équilibre le mieux chaque partie.
+    /// Répartition de départ : les blocs sont pris par ordre de priorité (ex æquo mélangés). Les équipes de taille impaire
+    /// reçoivent d'abord un joueur seul, puis tout se remplit par blocs de 2 (une paire, ou deux joueurs seuls) :
+    /// ainsi chaque équipe est toujours complétée exactement.
     /// </summary>
-    /// <param name="played">Parties déjà jouées par joueur : ceux qui ont le moins joué passent en priorité (voir <see cref="SplitByPriority"/>).</param>
-    /// <param name="forced">Joueurs épinglés : ils jouent quoi qu'il arrive.</param>
-    /// <param name="current">Première équipe actuelle (une seule partie, sans réserve) : évitée pour proposer autre chose.</param>
-    public static (List<(List<Guid> TeamA, List<Guid> TeamB)> Games, List<Guid> Reserve) BalanceGames(
-        IReadOnlyList<Guid> players, int games, int gameSize, Func<Guid, int> score,
-        Func<Guid, int>? played = null, IReadOnlyCollection<Guid>? current = null, IReadOnlyCollection<Guid>? forced = null)
+    private static int[] InitialPacking(List<Unit> units, int[] capacities, Random rng)
     {
-        if (games <= 0)
-            return (new(), players.ToList());
+        var reserveIndex = capacities.Length;
+        var assignment = Enumerable.Repeat(reserveIndex, units.Count).ToArray();
+        var order = Enumerable.Range(0, units.Count).OrderBy(u => units[u].Priority).ThenBy(_ => rng.Next()).ToList();
+        var remaining = capacities.ToArray();
+        var teamOrder = Enumerable.Range(0, capacities.Length).OrderBy(_ => rng.Next()).ToList();
 
-        var playing = games * gameSize;
-        List<List<Guid>> groups;
-        List<Guid> reserve;
-        if (playing >= players.Count && games == 1)
+        // 1) Un joueur seul par équipe de taille impaire.
+        foreach (var team in teamOrder.Where(t => remaining[t] % 2 == 1))
         {
-            groups = [players.ToList()];
-            reserve = [];
+            var u = order.FirstOrDefault(x => units[x].Size == 1 && assignment[x] == reserveIndex, -1);
+            if (u < 0)
+                break;
+            assignment[u] = team;
+            remaining[team]--;
+        }
+
+        // 2) Blocs de 2, par ordre de priorité.
+        var blocks = new List<int[]>();
+        int? pendingSingle = null;
+        foreach (var u in order.Where(x => assignment[x] == reserveIndex))
+        {
+            if (units[u].Size == 2)
+                blocks.Add([u]);
+            else if (pendingSingle is { } first)
+            {
+                blocks.Add([first, u]);
+                pendingSingle = null;
+            }
+            else
+                pendingSingle = u;
+        }
+
+        var teamIndex = 0;
+        foreach (var block in blocks)
+        {
+            while (teamIndex < teamOrder.Count && remaining[teamOrder[teamIndex]] < 2)
+                teamIndex++;
+            if (teamIndex >= teamOrder.Count)
+                break;
+            var team = teamOrder[teamIndex];
+            foreach (var u in block)
+                assignment[u] = team;
+            remaining[team] -= 2;
+        }
+
+        // 3) Une place peut rester si les joueurs sont en nombre juste : on la complète avec un joueur seul restant.
+        for (var t = 0; t < capacities.Length; t++)
+        {
+            while (remaining[t] > 0)
+            {
+                var u = order.FirstOrDefault(x => units[x].Size <= remaining[t] && assignment[x] == reserveIndex, -1);
+                if (u < 0)
+                    break;
+                assignment[u] = t;
+                remaining[t] -= units[u].Size;
+            }
+        }
+        return assignment;
+    }
+
+    /// <summary>
+    /// Échange aléatoire qui préserve la taille des équipes : deux blocs de même taille,
+    /// ou une paire contre deux joueurs seuls d'une même autre équipe (ou de la réserve).
+    /// </summary>
+    private static bool TryMove(List<Unit> units, int[] assignment, int teamCount, Random rng, out Action undo)
+    {
+        undo = () => { };
+        var u = rng.Next(units.Count);
+        var from = assignment[u];
+        var to = rng.Next(teamCount + 1); // équipes + réserve
+        if (to == from)
+            return false;
+
+        var inTarget = Enumerable.Range(0, units.Count).Where(x => assignment[x] == to).ToList();
+        if (units[u].Size == 1)
+        {
+            var candidates = inTarget.Where(x => units[x].Size == 1).ToList();
+            if (candidates.Count == 0)
+                return false;
+            var v = candidates[rng.Next(candidates.Count)];
+            assignment[u] = to;
+            assignment[v] = from;
+            undo = () => { assignment[u] = from; assignment[v] = to; };
+            return true;
+        }
+
+        var targetPairs = inTarget.Where(x => units[x].Size == 2).ToList();
+        var targetSingles = inTarget.Where(x => units[x].Size == 1).ToList();
+        var canPair = targetPairs.Count > 0;
+        var canSingles = targetSingles.Count >= 2;
+        if (!canPair && !canSingles)
+            return false;
+
+        if (canPair && (!canSingles || rng.Next(2) == 0))
+        {
+            var v = targetPairs[rng.Next(targetPairs.Count)];
+            assignment[u] = to;
+            assignment[v] = from;
+            undo = () => { assignment[u] = from; assignment[v] = to; };
         }
         else
         {
-            var (mustPlay, candidates, mustReserve) = SplitByPriority(players, playing, played, forced);
-            (groups, reserve) = games == 1 && candidates.Count <= MaxExhaustivePlayers
-                ? BestSingleGame(mustPlay, candidates, gameSize, score)
-                : SpreadGames(mustPlay, candidates, games, gameSize, score);
-            reserve.AddRange(mustReserve);
-            current = null;
+            var i = rng.Next(targetSingles.Count);
+            var j = (i + 1 + rng.Next(targetSingles.Count - 1)) % targetSingles.Count;
+            int v = targetSingles[i], w = targetSingles[j];
+            assignment[u] = to;
+            assignment[v] = from;
+            assignment[w] = from;
+            undo = () => { assignment[u] = from; assignment[v] = to; assignment[w] = to; };
         }
-
-        var result = groups.Select(g => Balance(g, score, current)).ToList();
-        return (result, reserve);
+        return true;
     }
 
-    /// <summary>
-    /// Priorité à ceux qui ont le moins joué : en classant les joueurs par parties jouées, ceux qui ont joué moins que
-    /// le dernier joueur retenu jouent forcément, ceux qui ont joué plus vont en réserve, et les joueurs à égalité
-    /// avec lui se partagent les places restantes (à l'équilibre ou au hasard, selon le jeu).
-    /// </summary>
-    /// <remarks>
-    /// Les joueurs épinglés (<paramref name="forced"/>) passent avant tout le monde. S'il y en a plus que de places,
-    /// ils se partagent les places (selon la même règle) et tous les autres vont en réserve.
-    /// </remarks>
-    public static (List<Guid> MustPlay, List<Guid> Candidates, List<Guid> MustReserve) SplitByPriority(
-        IReadOnlyList<Guid> players, int playing, Func<Guid, int>? played, IReadOnlyCollection<Guid>? forced = null)
+    /// <summary>Équité (pénalité forte) + somme des écarts de points entre les deux équipes de chaque partie.</summary>
+    private static long Cost(List<Unit> units, int[] assignment, int teamCount)
     {
-        var pinned = forced is null ? new List<Guid>() : players.Where(forced.Contains).ToList();
-        if (pinned.Count == 0)
-            return SplitByPlayed(players, playing, played);
-
-        var others = players.Where(p => !forced!.Contains(p)).ToList();
-        if (pinned.Count >= playing)
+        var sums = new long[teamCount];
+        var maxOnFieldPriority = new List<int>();
+        var reservePriorities = new List<int>();
+        for (var u = 0; u < units.Count; u++)
         {
-            var (mustPlayPinned, candidatesPinned, reservePinned) = SplitByPlayed(pinned, playing, played);
-            reservePinned.AddRange(others);
-            return (mustPlayPinned, candidatesPinned, reservePinned);
-        }
-
-        var (mustPlay, candidates, mustReserve) = SplitByPlayed(others, playing - pinned.Count, played);
-        return (pinned.Concat(mustPlay).ToList(), candidates, mustReserve);
-    }
-
-    private static (List<Guid> MustPlay, List<Guid> Candidates, List<Guid> MustReserve) SplitByPlayed(
-        IReadOnlyList<Guid> players, int playing, Func<Guid, int>? played)
-    {
-        if (played is null || playing >= players.Count)
-            return ([], players.ToList(), []);
-        if (playing <= 0)
-            return ([], [], players.ToList());
-
-        var threshold = players.Select(played).Order().ElementAt(playing - 1);
-        return (players.Where(p => played(p) < threshold).ToList(),
-                players.Where(p => played(p) == threshold).ToList(),
-                players.Where(p => played(p) > threshold).ToList());
-    }
-
-    /// <summary>
-    /// Une partie unique : les joueurs prioritaires jouent, et parmi les candidats on choisit ceux qui donnent
-    /// le meilleur équilibre possible ; les autres candidats vont en réserve.
-    /// </summary>
-    private static (List<List<Guid>>, List<Guid>) BestSingleGame(
-        IReadOnlyList<Guid> mustPlay, IReadOnlyList<Guid> candidates, int gameSize, Func<Guid, int> score)
-    {
-        var need = gameSize - mustPlay.Count;
-        var c = candidates.Count;
-        var candidateScores = candidates.Select(score).ToArray();
-        var subset = new int[gameSize];
-        mustPlay.Select(score).ToArray().CopyTo(subset, 0);
-        var candidatesFound = new List<(int Mask, int Diff)>();
-
-        for (var mask = 0; mask < 1 << c; mask++)
-        {
-            if (BitOperations.PopCount((uint)mask) != need)
-                continue;
-            var k = mustPlay.Count;
-            for (var i = 0; i < c; i++)
-                if ((mask & (1 << i)) != 0)
-                    subset[k++] = candidateScores[i];
-            candidatesFound.Add((mask, BestDiff(subset)));
-        }
-
-        var best = candidatesFound.Min(x => x.Diff);
-        var near = candidatesFound.Where(x => x.Diff <= best + Tolerance).ToList();
-        var chosen = near[System.Random.Shared.Next(near.Count)].Mask;
-
-        var game = mustPlay.ToList();
-        var reserve = new List<Guid>();
-        for (var i = 0; i < c; i++)
-            ((chosen & (1 << i)) != 0 ? game : reserve).Add(candidates[i]);
-        return ([game], reserve);
-    }
-
-    /// <summary>
-    /// Plusieurs parties : recherche locale (échanges entre parties et réserve) avec quelques départs au hasard.
-    /// Les joueurs prioritaires ne passent jamais en réserve.
-    /// </summary>
-    private static (List<List<Guid>>, List<Guid>) SpreadGames(
-        IReadOnlyList<Guid> mustPlay, IReadOnlyList<Guid> candidates, int games, int gameSize, Func<Guid, int> score)
-    {
-        var playing = games * gameSize;
-        var n = mustPlay.Count + candidates.Count;
-        var locked = mustPlay.ToHashSet();
-        var rng = System.Random.Shared;
-        int Group(int position) => position < playing ? position / gameSize : -1; // -1 = réserve
-
-        Guid[]? bestOrder = null;
-        var bestCost = int.MaxValue;
-        for (var restart = 0; restart < 6; restart++)
-        {
-            // Départ : les prioritaires et des candidats au hasard jouent, mélangés entre les parties.
-            var shuffledCandidates = candidates.ToArray();
-            rng.Shuffle(shuffledCandidates);
-            var onField = mustPlay.Concat(shuffledCandidates.Take(playing - mustPlay.Count)).ToArray();
-            rng.Shuffle(onField);
-            var order = onField.Concat(shuffledCandidates.Skip(playing - mustPlay.Count)).ToArray();
-
-            var values = order.Select(score).ToArray();
-            var costs = Enumerable.Range(0, games).Select(g => BestDiff(values.AsSpan(g * gameSize, gameSize))).ToArray();
-
-            for (var iteration = 0; iteration < 300 * n; iteration++)
+            if (assignment[u] < teamCount)
             {
-                int i = rng.Next(n), j = rng.Next(n);
-                int gi = Group(i), gj = Group(j);
-                if (gi == gj)
-                    continue;
-                // Un joueur prioritaire ne part pas en réserve.
-                if ((gj < 0 && locked.Contains(order[i])) || (gi < 0 && locked.Contains(order[j])))
-                    continue;
-
-                (order[i], order[j]) = (order[j], order[i]);
-                (values[i], values[j]) = (values[j], values[i]);
-                var ci = gi < 0 ? 0 : BestDiff(values.AsSpan(gi * gameSize, gameSize));
-                var cj = gj < 0 ? 0 : BestDiff(values.AsSpan(gj * gameSize, gameSize));
-                var before = (gi < 0 ? 0 : costs[gi]) + (gj < 0 ? 0 : costs[gj]);
-                if (ci + cj <= before)
-                {
-                    if (gi >= 0) costs[gi] = ci;
-                    if (gj >= 0) costs[gj] = cj;
-                }
-                else
-                {
-                    (order[i], order[j]) = (order[j], order[i]);
-                    (values[i], values[j]) = (values[j], values[i]);
-                }
+                sums[assignment[u]] += units[u].Score;
+                maxOnFieldPriority.Add(units[u].Priority);
             }
-
-            var total = costs.Sum();
-            if (total < bestCost)
+            else
             {
-                bestCost = total;
-                bestOrder = order;
+                reservePriorities.Add(units[u].Priority);
             }
         }
 
-        var groups = Enumerable.Range(0, games).Select(g => bestOrder!.Skip(g * gameSize).Take(gameSize).ToList()).ToList();
-        return (groups, bestOrder!.Skip(playing).ToList());
-    }
+        long cost = 0;
+        for (var g = 0; g < teamCount / 2; g++)
+            cost += Math.Abs(sums[2 * g] - sums[2 * g + 1]);
 
-    /// <summary>Plus petit écart (points cumulés) entre deux moitiés de ce groupe.</summary>
-    private static int BestDiff(ReadOnlySpan<int> scores)
-    {
-        var n = scores.Length;
-        var half = n / 2;
-        var total = 0;
-        foreach (var v in scores)
-            total += v;
-
-        var best = int.MaxValue;
-        foreach (var mask in HalfMasks(n, half))
+        if (reservePriorities.Count > 0)
         {
-            var sumA = 0;
-            for (var i = 0; i < n; i++)
-                if ((mask & (1 << i)) != 0)
-                    sumA += scores[i];
-            var diff = Math.Abs(total - 2 * sumA);
-            if (diff < best)
-                best = diff;
+            var unfair = 0;
+            foreach (var onField in maxOnFieldPriority)
+                foreach (var inReserve in reservePriorities)
+                    if (onField > inReserve)
+                        unfair++;
+            cost += unfair * FairnessPenalty;
         }
-        return best;
+        return cost;
     }
 
-    private static readonly Dictionary<(int, int), int[]> HalfMaskCache = new();
-
-    /// <summary>Masques de <paramref name="half"/> joueurs parmi <paramref name="n"/>, joueur 0 inclus (chaque coupe une seule fois).</summary>
-    private static int[] HalfMasks(int n, int half)
+    private static bool SameSplit(List<Unit> units, int[] assignment, HashSet<Guid> teamA)
     {
-        lock (HalfMaskCache)
-        {
-            if (!HalfMaskCache.TryGetValue((n, half), out var masks))
-            {
-                masks = Enumerable.Range(0, 1 << n)
-                    .Where(m => (m & 1) == 1 && BitOperations.PopCount((uint)m) == half)
-                    .ToArray();
-                HalfMaskCache[(n, half)] = masks;
-            }
-            return masks;
-        }
-    }
-
-    /// <summary>Masque de l'équipe contenant le joueur 0 (même convention que la recherche).</summary>
-    private static int? NormalizedMask(IReadOnlyList<Guid> players, IReadOnlyCollection<Guid> team)
-    {
-        var set = team.ToHashSet();
-        var mask = 0;
-        for (var i = 0; i < players.Count; i++)
-            if (set.Contains(players[i]))
-                mask |= 1 << i;
-        if ((mask & 1) == 0)
-            mask = ((1 << players.Count) - 1) & ~mask;
-        return mask;
-    }
-
-    private static (List<Guid>, List<Guid>) Greedy(IReadOnlyList<Guid> players, Func<Guid, int> score)
-    {
-        var teamA = new List<Guid>();
-        var teamB = new List<Guid>();
-        int sumA = 0, sumB = 0, half = players.Count / 2;
-        foreach (var id in players.OrderByDescending(score))
-        {
-            var toA = teamB.Count >= players.Count - half || (teamA.Count < half && sumA <= sumB);
-            if (toA) { teamA.Add(id); sumA += score(id); }
-            else { teamB.Add(id); sumB += score(id); }
-        }
-        return (teamA, teamB);
+        var first = new HashSet<Guid>();
+        for (var u = 0; u < units.Count; u++)
+            if (assignment[u] == 0)
+                first.UnionWith(units[u].Members);
+        if (first.SetEquals(teamA))
+            return true;
+        var second = new HashSet<Guid>();
+        for (var u = 0; u < units.Count; u++)
+            if (assignment[u] == 1)
+                second.UnionWith(units[u].Members);
+        return second.SetEquals(teamA);
     }
 }

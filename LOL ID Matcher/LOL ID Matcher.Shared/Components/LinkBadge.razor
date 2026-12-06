@@ -1,0 +1,20 @@
+@* Icône de lien à côté d'un joueur lié, dans les équipes. En orange si son partenaire n'est plus dans la même équipe. *@
+@inject MiniGameSession Session
+
+@if (Partner is { } partner)
+{
+    var together = Session.AreTogether(GameId, PlayerId, partner) != false;
+    var name = Players.TryGetValue(partner, out var p) ? MiniGames.DisplayName(p) : "?";
+    <span class="link-badge @(together ? null : "broken")"
+          title="@(together ? $"Lié à {name} : même équipe" : $"Lié à {name}, mais pas dans la même équipe (échange manuel)")">
+        <Icon Name="link" Size="13" />
+    </span>
+}
+
+@code {
+    [Parameter, EditorRequired] public string GameId { get; set; } = "";
+    [Parameter, EditorRequired] public Guid PlayerId { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+
+    private Guid? Partner => Session.PartnerOf(GameId, PlayerId);
+}

@@ -358,6 +358,16 @@ a, .btn-link {
     background: rgba(200, 155, 60, 0.16);
 }
 
+/* Joueur lié (même équipe) dans les équipes des mini-jeux. */
+.link-badge {
+    display: inline-flex;
+    color: var(--lol-blue-2);
+}
+
+    .link-badge.broken {
+        color: #e8a33d;
+    }
+
 .forced-badge {
     font-size: 0.75rem;
     line-height: 1;

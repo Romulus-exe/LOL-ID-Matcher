@@ -20,6 +20,7 @@
 </div>
 
 <ForcedWarning GameId="@GameId" />
+<BrokenLinksWarning Links="brokenLinks" Players="Players" />
 
 @if (Set is not null)
 {
@@ -37,6 +38,9 @@
     private MatchSet<DodgeballSetup>? Set => Session.Dodgeball;
     private GamePlan Plan => MiniGames.Plan(GameId, Roster.Count);
 
+    /// <summary>Liens qu'il a fallu ignorer au dernier tirage.</summary>
+    private List<PlayerPair> brokenLinks = new();
+
     /// <summary>Dernier message de rotation, par partie.</summary>
     private readonly Dictionary<int, string> rotationMessages = new();
 
@@ -52,6 +56,7 @@
         {
             <span class="solo-badge" title="Déjà passé seul pendant ce tour de rotation">✓ déjà seul</span>
         }
+        <LinkBadge GameId="@GameId" PlayerId="id" Players="Players" />
         <ForcedBadge GameId="@GameId" PlayerId="id" />
         <PlayedBadge GameId="@GameId" PlayerId="id" />
     };
@@ -96,36 +101,31 @@
     private void Draw()
     {
         rotationMessages.Clear();
-        // Ceux qui ont le moins joué passent en priorité ; parmi les ex æquo, tirage au sort.
-        var playing = Plan.GameSizes.Sum();
-        var (mustPlay, candidates, mustReserve) = TeamBalancer.SplitByPriority(Roster, playing, id => Session.PlayedCount(GameId, id), Session.Forced(GameId));
-        var drawn = candidates.ToArray();
-        Random.Shared.Shuffle(drawn);
-        var onField = mustPlay.Concat(drawn.Take(playing - mustPlay.Count)).ToArray();
-        Random.Shared.Shuffle(onField);
-        var order = onField.Concat(drawn.Skip(playing - mustPlay.Count)).Concat(mustReserve).ToArray();
+        // Épinglés puis ceux qui ont le moins joué en priorité ; joueurs liés dans la même équipe ; le reste au hasard.
+        var shapes = Plan.GameSizes
+            .Select(size => size == MiniGames.OneVsFiveSize ? new GameShape(1, 5) : new GameShape(size / 2, size / 2))
+            .ToList();
+        var draw = TeamBalancer.Solve(Roster, shapes,
+            played: id => Session.PlayedCount(GameId, id), forced: Session.Forced(GameId), links: Session.Links(GameId));
+        brokenLinks = draw.BrokenLinks;
 
         var set = new MatchSet<DodgeballSetup>();
-        var next = 0;
-        foreach (var size in Plan.GameSizes)
+        foreach (var (teamA, teamB) in draw.Games)
         {
-            var players = order.Skip(next).Take(size).ToList();
-            next += size;
             var game = new DodgeballSetup();
-            if (size == MiniGames.OneVsFiveSize)
+            game.Set(teamA, teamB);
+            if (game.IsOneVsFive)
             {
-                // L'ordre de passage seul est celui du tirage ; le premier commence seul.
-                game.RotationOrder.AddRange(players);
-                game.Set([players[0]], players.Skip(1));
-                game.HasBeenSolo.Add(players[0]);
-            }
-            else
-            {
-                game.Set(players.Take(size / 2), players.Skip(size / 2));
+                // Le joueur seul commence ; les autres passeront seuls dans un ordre tiré au sort.
+                var others = teamB.ToArray();
+                Random.Shared.Shuffle(others);
+                game.RotationOrder.Add(teamA[0]);
+                game.RotationOrder.AddRange(others);
+                game.HasBeenSolo.Add(teamA[0]);
             }
             set.Games.Add(game);
         }
-        set.Reserve = order.Skip(next).ToList();
+        set.Reserve = draw.Reserve;
 
         Session.Dodgeball = set;
         Session.Save();

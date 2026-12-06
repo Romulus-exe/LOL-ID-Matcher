@@ -18,9 +18,10 @@
 .field-name { grid-column: span 5; }
 .field-tag { grid-column: span 3; }
 .field-region { grid-column: span 2; }
-.field-rank { grid-column: span 3; }
+.field-rank { grid-column: span 2; }
 .field-division { grid-column: span 2; }
-.field-actions { grid-column: span 5; justify-content: flex-end; }
+.field-roles { grid-column: span 6; }
+.field-actions { grid-column: span 12; justify-content: flex-end; }
 
 .field label {
     display: block;
@@ -41,6 +42,7 @@
 @media (max-width: 800px) {
     .field-discord, .field-name, .field-actions { grid-column: span 12; }
     .field-tag, .field-region, .field-rank, .field-division { grid-column: span 6; }
+    .field-roles { grid-column: span 12; }
     .field-actions { justify-content: flex-start; }
 }
 
@@ -209,6 +211,111 @@
     border: 1px solid var(--bs-border-color);
     background: var(--bs-secondary-bg);
     color: var(--bs-body-color);
+}
+
+/* ---------- Rôles ---------- */
+
+/* Même style que les libellés des autres champs. */
+.field-label {
+    display: block;
+    font-family: var(--lol-font-display);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bs-secondary-color);
+    margin-bottom: 0.25rem;
+}
+
+    .field-label .hint {
+        font-family: var(--lol-font-body);
+        font-weight: 400;
+        text-transform: none;
+        letter-spacing: normal;
+    }
+
+.role-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.role-option {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: calc(1.5em + 0.75rem + 2px); /* même hauteur que les champs */
+    padding: 0.25rem 0.55rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--bs-secondary-color);
+    background: var(--lol-input-bg);
+    border: 1px solid var(--bs-border-color);
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+    .role-option:hover {
+        color: var(--bs-body-color);
+        border-color: var(--lol-gold-4);
+    }
+
+    .role-option.main {
+        color: var(--lol-accent-strong);
+        border-color: var(--lol-gold-2);
+        background: rgba(200, 155, 60, 0.18);
+        box-shadow: 0 0 8px rgba(200, 170, 110, 0.3);
+    }
+
+    .role-option.second {
+        color: var(--bs-body-color);
+        border-color: var(--lol-gold-4);
+        background: var(--bs-secondary-bg);
+    }
+
+.role-rank {
+    position: absolute;
+    top: -0.45rem;
+    right: -0.35rem;
+    min-width: 1rem;
+    height: 1rem;
+    font-size: 0.65rem;
+    font-weight: 700;
+    line-height: 1rem;
+    text-align: center;
+    border-radius: 999px;
+    color: var(--lol-navy-1);
+    background: var(--lol-gold-2);
+}
+
+.role-option.second .role-rank {
+    background: var(--lol-grey-1);
+}
+
+.roles {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+}
+
+.role {
+    display: inline-flex;
+    line-height: 1;
+}
+
+    .role.main {
+        color: var(--lol-accent);
+    }
+
+    .role.second {
+        color: var(--bs-secondary-color);
+        opacity: 0.85;
+    }
+
+.no-role {
+    color: var(--bs-secondary-color);
 }
 
 .actions {

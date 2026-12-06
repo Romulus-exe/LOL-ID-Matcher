@@ -101,6 +101,7 @@ public sealed class MiniGameSession
     private readonly Dictionary<string, List<Guid>> _rosters = new();
     private readonly Dictionary<string, Dictionary<Guid, int>> _played = new();
     private readonly Dictionary<string, HashSet<Guid>> _forced = new();
+    private readonly Dictionary<string, List<PlayerPair>> _links = new();
     private string? _activeGameId;
     private Bracket? _tournament;
 
@@ -171,8 +172,56 @@ public sealed class MiniGameSession
     {
         if (_forced.TryGetValue(gameId, out var forced))
             forced.Remove(player);
+        if (_links.TryGetValue(gameId, out var links))
+            links.RemoveAll(l => l.Contains(player));
         if (_rosters.TryGetValue(gameId, out var list) && list.Remove(player))
             ResetGame(gameId);
+    }
+
+    // ---------- Joueurs liés (même équipe) ----------
+
+    /// <summary>Paires de joueurs liés dans ce jeu : ils jouent dans la même équipe.</summary>
+    public IReadOnlyList<PlayerPair> Links(string gameId) =>
+        _links.TryGetValue(gameId, out var list) ? list : Array.Empty<PlayerPair>();
+
+    /// <summary>Joueur lié à celui-ci dans ce jeu, s'il y en a un.</summary>
+    public Guid? PartnerOf(string gameId, Guid player) =>
+        Links(gameId).FirstOrDefault(l => l.Contains(player)) is { } link ? link.Other(player) : null;
+
+    /// <summary>Lie deux joueurs inscrits (chacun ne peut être lié qu'à un seul autre : leurs anciens liens sont retirés).</summary>
+    public void LinkPlayers(string gameId, Guid a, Guid b)
+    {
+        var roster = Roster(gameId);
+        if (a == b || !roster.Contains(a) || !roster.Contains(b))
+            return;
+        if (!_links.TryGetValue(gameId, out var list))
+            _links[gameId] = list = new List<PlayerPair>();
+        list.RemoveAll(l => l.Contains(a) || l.Contains(b));
+        list.Add(new PlayerPair(a, b));
+        Save();
+    }
+
+    public void Unlink(string gameId, Guid player)
+    {
+        if (_links.TryGetValue(gameId, out var list) && list.RemoveAll(l => l.Contains(player)) > 0)
+            Save();
+    }
+
+    /// <summary>
+    /// Vrai si les deux joueurs sont dans la même équipe (ou tous deux en réserve) dans les parties en cours ;
+    /// null si les équipes ne sont pas tirées.
+    /// </summary>
+    public bool? AreTogether(string gameId, Guid a, Guid b)
+    {
+        IEnumerable<List<Guid>>? groups = gameId switch
+        {
+            MiniGames.RandomFiveId when RandomFive is { } five =>
+                five.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(five.Reserve),
+            MiniGames.DodgeballId when Dodgeball is { } dodge =>
+                dodge.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(dodge.Reserve),
+            _ => null,
+        };
+        return groups?.Any(group => group.Contains(a) && group.Contains(b));
     }
 
     // ---------- Joueurs épinglés (jouent forcément) ----------
@@ -201,6 +250,7 @@ public sealed class MiniGameSession
     {
         _rosters.Remove(gameId);
         _forced.Remove(gameId);
+        _links.Remove(gameId);
         ResetGame(gameId);
     }
 
@@ -209,6 +259,7 @@ public sealed class MiniGameSession
     {
         _rosters.Clear();
         _forced.Clear();
+        _links.Clear();
         RandomFive = null;
         Dodgeball = null;
         _tournament = null;
@@ -225,6 +276,8 @@ public sealed class MiniGameSession
         var changed = false;
         foreach (var set in _forced.Values)
             changed |= set.RemoveWhere(id => !existing.Contains(id)) > 0;
+        foreach (var list in _links.Values)
+            changed |= list.RemoveAll(l => !existing.Contains(l.A) || !existing.Contains(l.B)) > 0;
         foreach (var (gameId, list) in _rosters)
         {
             if (list.RemoveAll(id => !existing.Contains(id)) > 0)
@@ -354,6 +407,7 @@ public sealed class MiniGameSession
             TournamentRecorded = TournamentRecorded.ToList(),
             Played = _played.ToDictionary(p => p.Key, p => new Dictionary<Guid, int>(p.Value)),
             Forced = _forced.Where(f => f.Value.Count > 0).ToDictionary(f => f.Key, f => f.Value.ToList()),
+            Links = _links.Where(l => l.Value.Count > 0).ToDictionary(l => l.Key, l => l.Value.ToList()),
         };
 
         lock (_lock)
@@ -405,6 +459,17 @@ public sealed class MiniGameSession
             if (MiniGames.Find(gameId) is not null && counts is not null)
                 _played[gameId] = counts.Where(c => c.Value > 0).ToDictionary(c => c.Key, c => c.Value);
 
+        foreach (var (gameId, list) in state.Links ?? new())
+        {
+            if (list is null || !_rosters.TryGetValue(gameId, out var roster))
+                continue;
+            var kept = new List<PlayerPair>();
+            foreach (var pair in list.Where(l => l is not null && l.A != l.B && roster.Contains(l.A) && roster.Contains(l.B)))
+                if (!kept.Any(k => k.Contains(pair.A) || k.Contains(pair.B)))
+                    kept.Add(pair);
+            _links[gameId] = kept;
+        }
+
         foreach (var (gameId, list) in state.Forced ?? new())
             if (list is not null && _rosters.TryGetValue(gameId, out var roster))
                 _forced[gameId] = list.Where(roster.Contains).ToHashSet();
@@ -446,5 +511,6 @@ public sealed class MiniGameSession
         public List<Guid>? TournamentRecorded { get; set; }
         public Dictionary<string, Dictionary<Guid, int>>? Played { get; set; }
         public Dictionary<string, List<Guid>>? Forced { get; set; }
+        public Dictionary<string, List<PlayerPair>>? Links { get; set; }
     }
 }

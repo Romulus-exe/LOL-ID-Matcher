@@ -79,6 +79,36 @@
         box-shadow: 0 0 8px rgba(200, 170, 110, 0.3);
     }
 
+    .roster-chip.linked {
+        border-color: var(--lol-blue-3);
+    }
+
+    .roster-chip.linking {
+        border-color: var(--lol-blue-2);
+        box-shadow: 0 0 10px rgba(10, 200, 185, 0.45);
+    }
+
+    .roster-chip .link {
+        display: inline-flex;
+        border: 0;
+        background: transparent;
+        padding: 0 0.15rem;
+        color: var(--bs-secondary-color);
+        opacity: 0.45;
+        cursor: pointer;
+        transition: opacity 0.15s ease, color 0.15s ease;
+    }
+
+        .roster-chip .link:hover {
+            opacity: 0.9;
+        }
+
+        .roster-chip .link.on,
+        .roster-chip .link.active {
+            color: var(--lol-blue-2);
+            opacity: 1;
+        }
+
     .roster-chip .pin {
         border: 0;
         background: transparent;
@@ -218,4 +248,32 @@
     .picker-riot, .picker-rank-text {
         grid-column: 3;
     }
+}
+
+/* ---------- Liens ---------- */
+
+.link-hint, .link-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.85rem;
+    color: var(--bs-secondary-color);
+}
+
+.link-hint {
+    color: var(--lol-blue-2);
+}
+
+[data-bs-theme=light] .link-hint {
+    color: var(--lol-blue-4);
+}
+
+.link-pair {
+    font-weight: 600;
+    padding: 0.05rem 0.45rem;
+    border-radius: 2px;
+    border: 1px solid var(--bs-border-color);
+    color: var(--bs-body-color);
 }

@@ -1,0 +1,17 @@
+@* Liens qu'il a fallu ignorer au dernier tirage (pas assez de joueurs seuls pour compléter les équipes). *@
+
+@if (Links.Count > 0)
+{
+    <div class="alert alert-warning py-2">
+        Impossible de garder tous les joueurs liés ensemble (chaque équipe de taille impaire a besoin d'au moins un joueur seul).
+        Lien@(Links.Count > 1 ? "s" : "") ignoré@(Links.Count > 1 ? "s" : "") :
+        @string.Join(", ", Links.Select(l => $"{Name(l.A)} + {Name(l.B)}")).
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PlayerPair> Links { get; set; } = Array.Empty<PlayerPair>();
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+
+    private string Name(Guid id) => Players.TryGetValue(id, out var p) ? MiniGames.DisplayName(p) : "?";
+}
