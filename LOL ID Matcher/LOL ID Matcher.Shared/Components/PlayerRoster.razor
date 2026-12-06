@@ -212,10 +212,10 @@
     }
 
     /// <summary>Jeux avec réserve : on peut y forcer la présence d'un joueur.</summary>
-    private bool HasReserve => GameId is MiniGames.RandomFiveId or MiniGames.DodgeballId;
+    private bool HasReserve => MiniGames.HasReserve(GameId);
 
     /// <summary>Jeux en équipes : on peut y lier deux joueurs pour qu'ils jouent ensemble.</summary>
-    private bool HasTeams => GameId is MiniGames.RandomFiveId or MiniGames.DodgeballId;
+    private bool HasTeams => MiniGames.HasTeams(GameId);
 
     /// <summary>Premier joueur choisi pour créer un lien (en attente du second).</summary>
     private Guid? linkingFrom;

@@ -1,0 +1,103 @@
+@* Cartes des jeux d'un onglet (Mini-jeux ou Tournois) et, en dessous, le jeu ouvert. *@
+@inject IPlayerStore Store
+@inject MiniGameSession Session
+
+<section class="card-panel">
+    <div class="page-header">
+        <h1 class="panel-title mb-1">@Title</h1>
+        <ConfirmButton Label="@ResetAllLabel" Question="@($"Effacer les joueurs inscrits et les équipes de tous les {Title.ToLowerInvariant()} ?")"
+                       Disabled="@(!HasAnything)" OnConfirm="() => Session.ClearCategory(Category)" />
+    </div>
+    <p class="intro">@Intro</p>
+</section>
+
+<div class="games-grid">
+    @foreach (var game in Games)
+    {
+        var active = game.Id == ActiveGame?.Id;
+        var count = Session.Roster(game.Id).Count;
+        <section class="card-panel game-card @(active ? "active" : null)" @onclick="() => Session.SetActiveGame(game.Id)">
+            <h2 class="game-title">@game.Title</h2>
+            <p class="game-rules">@game.Description</p>
+            <div class="game-footer">
+                <span class="players-count">@count joueur@(count > 1 ? "s" : "") · <span class="need">@game.Requirement</span></span>
+                <button type="button" class="btn btn-sm @(active ? "btn-opgg" : "btn-gold")" aria-pressed="@(active ? "true" : "false")">
+                    @(active ? "Ouvert" : "Ouvrir")
+                </button>
+            </div>
+        </section>
+    }
+</div>
+
+@if (ActiveGame is { } current)
+{
+    <section class="card-panel game-panel">
+        <div class="game-panel-header">
+            <h2 class="game-panel-title">@current.Title</h2>
+            <ConfirmButton Label="Réinitialiser ce jeu" Question="Retirer les joueurs inscrits et effacer la partie ?"
+                           Disabled="@(Session.Roster(current.Id).Count == 0)" OnConfirm="() => Session.Clear(current.Id)" />
+        </div>
+        @if (!loaded)
+        {
+            <p class="intro">Chargement…</p>
+        }
+        else
+        {
+            @switch (current.Id)
+            {
+                case MiniGames.OugaBougaId:
+                    <TournamentGame Players="players" OnChanged="StateHasChanged" />
+                    break;
+                case MiniGames.DodgeballId:
+                    <DodgeballGame Players="players" OnChanged="StateHasChanged" />
+                    break;
+                case MiniGames.RandomFiveId:
+                    <RandomFiveGame Players="players" OnChanged="StateHasChanged" />
+                    break;
+                case MiniGames.ClashId:
+                case MiniGames.ClashAramId:
+                    @* @key : un composant neuf par tournoi (sélection et liens en cours non partagés). *@
+                    <ClashGame @key="current.Id" GameId="@current.Id" Players="players" OnChanged="StateHasChanged" />
+                    break;
+            }
+            @if (MiniGames.TracksParticipation(current.Id))
+            {
+                <ParticipationPanel GameId="@current.Id" Players="players" OnChanged="StateHasChanged" />
+            }
+        }
+    </section>
+}
+
+@code {
+    /// <summary>Onglet : <see cref="MiniGames.MiniGamesCategory"/> ou <see cref="MiniGames.TournamentsCategory"/>.</summary>
+    [Parameter, EditorRequired] public string Category { get; set; } = MiniGames.MiniGamesCategory;
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public RenderFragment Intro { get; set; } = _ => { };
+    [Parameter] public string ResetAllLabel { get; set; } = "Tout réinitialiser";
+
+    /// <summary>Jeu à ouvrir directement (lien depuis l'onglet Joueurs, ex. ?jeu=dodgeball).</summary>
+    [Parameter] public string? OpenGameId { get; set; }
+
+    private Dictionary<Guid, PlayerLink> players = new();
+    private bool loaded;
+
+    private IEnumerable<MiniGame> Games => MiniGames.All.Where(g => g.Category == Category);
+
+    private MiniGame? ActiveGame => MiniGames.Find(Session.ActiveGame(Category));
+
+    private bool HasAnything => Games.Any(g => Session.Roster(g.Id).Count > 0);
+
+    protected override void OnParametersSet()
+    {
+        if (MiniGames.Find(OpenGameId) is { } game && game.Category == Category)
+            Session.SetActiveGame(game.Id);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var all = await Store.GetAllAsync();
+        players = all.ToDictionary(p => p.Id);
+        Session.Prune(players.Keys.ToHashSet());
+        loaded = true;
+    }
+}

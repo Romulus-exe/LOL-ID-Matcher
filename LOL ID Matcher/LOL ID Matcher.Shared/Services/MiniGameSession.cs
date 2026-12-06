@@ -78,6 +78,13 @@ public sealed class DodgeballSetup : TeamSetup
     }
 }
 
+/// <summary>Équipe Clash : 5 joueurs (dans <see cref="TeamSetup.TeamA"/>) et le rôle de chacun.</summary>
+public sealed class ClashTeamSetup : TeamSetup
+{
+    /// <summary>Rôle attribué à chaque joueur (codes de <see cref="LOL_ID_Matcher.Shared.Services.Roles"/>).</summary>
+    public Dictionary<Guid, string> Roles { get; set; } = new();
+}
+
 /// <summary>Parties en cours d'un mini-jeu en équipes, et joueurs en réserve.</summary>
 public sealed class MatchSet<T> where T : TeamSetup
 {
@@ -102,7 +109,7 @@ public sealed class MiniGameSession
     private readonly Dictionary<string, Dictionary<Guid, int>> _played = new();
     private readonly Dictionary<string, HashSet<Guid>> _forced = new();
     private readonly Dictionary<string, List<PlayerPair>> _links = new();
-    private string? _activeGameId;
+    private readonly Dictionary<string, string> _activeByCategory = new();
     private Bracket? _tournament;
 
     /// <param name="filePath">Fichier de sauvegarde. Null = rien n'est enregistré (tests).</param>
@@ -112,21 +119,36 @@ public sealed class MiniGameSession
         Load();
     }
 
-    /// <summary>Mini-jeu affiché sous les cartes.</summary>
-    public string? ActiveGameId
+    /// <summary>Jeu affiché sous les cartes de cet onglet (Mini-jeux ou Tournois).</summary>
+    public string? ActiveGame(string category) => _activeByCategory.GetValueOrDefault(category);
+
+    public void SetActiveGame(string gameId)
     {
-        get => _activeGameId;
-        set
-        {
-            if (_activeGameId == value)
-                return;
-            _activeGameId = value;
-            Save();
-        }
+        if (MiniGames.Find(gameId) is not { } game || _activeByCategory.GetValueOrDefault(game.Category) == gameId)
+            return;
+        _activeByCategory[game.Category] = gameId;
+        Save();
     }
 
     /// <summary>Parties du 5v5 Aléatoire. Après une modification directe, appeler <see cref="Save"/>.</summary>
     public MatchSet<TeamSetup>? RandomFive { get; set; }
+
+    /// <summary>Équipes Clash. Après une modification directe, appeler <see cref="Save"/>.</summary>
+    public MatchSet<ClashTeamSetup>? Clash { get; set; }
+
+    /// <summary>Équipes Clash ARAM. Après une modification directe, appeler <see cref="Save"/>.</summary>
+    public MatchSet<ClashTeamSetup>? ClashAram { get; set; }
+
+    /// <summary>Équipes du Clash ou du Clash ARAM.</summary>
+    public MatchSet<ClashTeamSetup>? GetClash(string gameId) => gameId == MiniGames.ClashAramId ? ClashAram : Clash;
+
+    public void SetClash(string gameId, MatchSet<ClashTeamSetup>? set)
+    {
+        if (gameId == MiniGames.ClashAramId)
+            ClashAram = set;
+        else
+            Clash = set;
+    }
 
     /// <summary>Parties du Dodgeball. Après une modification directe, appeler <see cref="Save"/>.</summary>
     public MatchSet<DodgeballSetup>? Dodgeball { get; set; }
@@ -219,6 +241,8 @@ public sealed class MiniGameSession
                 five.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(five.Reserve),
             MiniGames.DodgeballId when Dodgeball is { } dodge =>
                 dodge.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(dodge.Reserve),
+            MiniGames.ClashId or MiniGames.ClashAramId when GetClash(gameId) is { } clash =>
+                clash.Games.Select(g => g.TeamA).Append(clash.Reserve),
             _ => null,
         };
         return groups?.Any(group => group.Contains(a) && group.Contains(b));
@@ -255,15 +279,16 @@ public sealed class MiniGameSession
     }
 
     /// <summary>Réinitialise tous les mini-jeux (les participations restent).</summary>
-    public void ClearAll()
+    /// <summary>Réinitialise tous les jeux d'un onglet (les participations restent).</summary>
+    public void ClearCategory(string category)
     {
-        _rosters.Clear();
-        _forced.Clear();
-        _links.Clear();
-        RandomFive = null;
-        Dodgeball = null;
-        _tournament = null;
-        TournamentRecorded = new List<Guid>();
+        foreach (var game in MiniGames.All.Where(g => g.Category == category))
+        {
+            _rosters.Remove(game.Id);
+            _forced.Remove(game.Id);
+            _links.Remove(game.Id);
+            ResetGame(game.Id, save: false);
+        }
         Save();
     }
 
@@ -298,6 +323,8 @@ public sealed class MiniGameSession
         switch (gameId)
         {
             case MiniGames.RandomFiveId: RandomFive = null; break;
+            case MiniGames.ClashId: Clash = null; break;
+            case MiniGames.ClashAramId: ClashAram = null; break;
             case MiniGames.DodgeballId: Dodgeball = null; break;
             case MiniGames.OugaBougaId:
                 _tournament = null;
@@ -371,6 +398,7 @@ public sealed class MiniGameSession
     private IEnumerable<TeamSetup> Matches(string gameId) => gameId switch
     {
         MiniGames.RandomFiveId => RandomFive?.Games ?? Enumerable.Empty<TeamSetup>(),
+        MiniGames.ClashId or MiniGames.ClashAramId => GetClash(gameId)?.Games.Cast<TeamSetup>() ?? Enumerable.Empty<TeamSetup>(),
         MiniGames.DodgeballId => Dodgeball?.Games.Cast<TeamSetup>() ?? Enumerable.Empty<TeamSetup>(),
         _ => Enumerable.Empty<TeamSetup>(),
     };
@@ -399,10 +427,12 @@ public sealed class MiniGameSession
 
         var state = new SavedState
         {
-            ActiveGameId = _activeGameId,
+            ActiveByCategory = new Dictionary<string, string>(_activeByCategory),
             Rosters = _rosters.ToDictionary(r => r.Key, r => r.Value.ToList()),
             RandomFive = RandomFive,
             Dodgeball = Dodgeball,
+            Clash = Clash,
+            ClashAram = ClashAram,
             Tournament = _tournament?.ToSnapshot(),
             TournamentRecorded = TournamentRecorded.ToList(),
             Played = _played.ToDictionary(p => p.Key, p => new Dictionary<Guid, int>(p.Value)),
@@ -450,7 +480,9 @@ public sealed class MiniGameSession
         if (state is null)
             return;
 
-        _activeGameId = MiniGames.Find(state.ActiveGameId)?.Id;
+        foreach (var gameId in (state.ActiveByCategory?.Values ?? Enumerable.Empty<string>()).Append(state.ActiveGameId))
+            if (MiniGames.Find(gameId) is { } game && !_activeByCategory.ContainsKey(game.Category))
+                _activeByCategory[game.Category] = game.Id;
         foreach (var (gameId, list) in state.Rosters ?? new())
             if (MiniGames.Find(gameId) is not null && list is not null)
                 _rosters[gameId] = list.Distinct().ToList();
@@ -481,6 +513,11 @@ public sealed class MiniGameSession
         if (state.RandomFive is { } five && five.Games.Count > 0 && SameSet(five.AllPlayers, Roster(MiniGames.RandomFiveId)))
             RandomFive = five;
 
+        if (state.Clash is { } clash && clash.Games.Count > 0 && SameSet(clash.AllPlayers, Roster(MiniGames.ClashId)))
+            Clash = clash;
+        if (state.ClashAram is { } aram && aram.Games.Count > 0 && SameSet(aram.AllPlayers, Roster(MiniGames.ClashAramId)))
+            ClashAram = aram;
+
         if (state.Dodgeball is { } dodge && dodge.Games.Count > 0 && SameSet(dodge.AllPlayers, Roster(MiniGames.DodgeballId)))
         {
             foreach (var game in dodge.Games)
@@ -503,9 +540,13 @@ public sealed class MiniGameSession
 
     private sealed class SavedState
     {
+        /// <summary>Ancien format (un seul jeu ouvert) : repris au chargement.</summary>
         public string? ActiveGameId { get; set; }
+        public Dictionary<string, string>? ActiveByCategory { get; set; }
         public Dictionary<string, List<Guid>>? Rosters { get; set; }
         public MatchSet<TeamSetup>? RandomFive { get; set; }
+        public MatchSet<ClashTeamSetup>? Clash { get; set; }
+        public MatchSet<ClashTeamSetup>? ClashAram { get; set; }
         public MatchSet<DodgeballSetup>? Dodgeball { get; set; }
         public List<List<BracketMatchSnapshot>>? Tournament { get; set; }
         public List<Guid>? TournamentRecorded { get; set; }

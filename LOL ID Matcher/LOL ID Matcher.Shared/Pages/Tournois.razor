@@ -1,0 +1,17 @@
+@page "/tournois"
+
+<PageTitle>Tournois · LOL ID Matcher</PageTitle>
+
+<GamesHub Category="@MiniGames.TournamentsCategory" Title="Tournois" ResetAllLabel="Réinitialiser tous les tournois" OpenGameId="@Jeu">
+    <Intro>
+        Prépare les équipes pour le Clash : le plus de joueurs possible en équipes de 5, avec des coéquipiers de rang proche.
+        Pour inscrire des joueurs, coche-les dans l'onglet <a href="">Joueurs</a> puis choisis le tournoi, ou ajoute-les
+        directement dans le tournoi. Les inscriptions et les équipes sont enregistrées.
+    </Intro>
+</GamesHub>
+
+@code {
+    /// <summary>Tournoi à ouvrir directement, ex. /tournois?jeu=clash (depuis l'onglet Joueurs).</summary>
+    [SupplyParameterFromQuery(Name = "jeu")]
+    public string? Jeu { get; set; }
+}

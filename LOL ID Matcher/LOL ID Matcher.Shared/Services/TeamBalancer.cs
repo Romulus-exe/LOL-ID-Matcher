@@ -10,20 +10,36 @@ public sealed record PlayerPair(Guid A, Guid B)
     public Guid Other(Guid id) => A == id ? B : A;
 }
 
-/// <summary>Résultat d'une répartition.</summary>
+/// <summary>Résultat d'une répartition en parties (deux équipes chacune).</summary>
 /// <param name="BrokenLinks">Liens qu'il a fallu ignorer (pas assez de joueurs seuls pour compléter les équipes).</param>
 public sealed record TeamDraw(
     List<(List<Guid> TeamA, List<Guid> TeamB)> Games,
     List<Guid> Reserve,
     List<PlayerPair> BrokenLinks);
 
+/// <summary>Résultat d'une composition Clash : équipes de 5 avec le rôle de chacun.</summary>
+public sealed record ClashDraw(
+    List<Dictionary<Guid, string>> Teams,
+    List<Guid> Reserve,
+    List<PlayerPair> BrokenLinks);
+
+/// <summary>Adéquation entre un joueur et le rôle qu'on lui donne.</summary>
+public enum RoleFit
+{
+    Main,
+    Secondary,
+    /// <summary>Le joueur n'a pas renseigné de rôle.</summary>
+    Unknown,
+    OffRole,
+}
+
 /// <summary>
-/// Répartit des joueurs en parties (deux équipes chacune) et réserve. Les règles, par ordre d'importance :
+/// Répartit des joueurs en équipes et réserve. Règles communes, par ordre d'importance :
 /// <list type="number">
 /// <item>deux joueurs liés restent dans la même équipe (ou ensemble en réserve) ;</item>
 /// <item>les joueurs épinglés jouent, puis ceux qui ont le moins joué : personne sur le terrain n'a joué plus
 /// qu'un joueur en réserve ;</item>
-/// <item>les équipes de chaque partie sont les plus équilibrées possible (si des points sont fournis) ;</item>
+/// <item>le critère propre au jeu : équipes équilibrées (mini-jeux), ou rôles et niveau (Clash) ;</item>
 /// <item>à égalité, le hasard : deux tirages donnent des propositions différentes.</item>
 /// </list>
 /// Méthode : on manipule des « blocs » (un joueur seul ou une paire liée) et on améliore une répartition
@@ -31,13 +47,15 @@ public sealed record TeamDraw(
 /// </summary>
 public static class TeamBalancer
 {
-    /// <summary>Écart toléré (points cumulés) par rapport à la meilleure répartition trouvée, pour varier les propositions.</summary>
+    /// <summary>Écart toléré (points) par rapport à la meilleure répartition trouvée, pour varier les propositions.</summary>
     private const int Tolerance = 100;
 
-    /// <summary>Pénalité d'un joueur sur le terrain qui a plus joué qu'un joueur en réserve : passe avant tout équilibre.</summary>
-    private const long FairnessPenalty = 1_000_000;
+    /// <summary>Pénalité d'un joueur sur le terrain qui a plus joué qu'un joueur en réserve : passe avant tout le reste.</summary>
+    private const long FairnessPenalty = 1_000_000_000;
 
     private const int Restarts = 12;
+
+    // ================= Mini-jeux : parties en deux équipes =================
 
     public static TeamDraw Solve(
         IReadOnlyList<Guid> players,
@@ -48,34 +66,198 @@ public static class TeamBalancer
         IEnumerable<PlayerPair>? links = null,
         IReadOnlyCollection<Guid>? avoidTeamA = null)
     {
-        var rng = Random.Shared;
-        var teamCount = games.Count * 2;
         var capacities = games.SelectMany(g => new[] { g.SizeA, g.SizeB }).ToArray();
+        var units = BuildUnits(players, capacities, score, played, forced, links, out var broken);
 
-        // ---------- Blocs ----------
-        var present = players.ToHashSet();
-        var pairs = (links ?? Enumerable.Empty<PlayerPair>())
-            .Where(l => l.A != l.B && present.Contains(l.A) && present.Contains(l.B))
+        // Une partie = deux équipes : son coût est l'écart de points entre elles.
+        var groups = Enumerable.Range(0, games.Count).Select(g => new[] { 2 * g, 2 * g + 1 }).ToArray();
+        int Score(Guid id) => score?.Invoke(id) ?? 0;
+        long GameCost(int g, List<Guid>[] teams) =>
+            Math.Abs(teams[2 * g].Sum(Score) - teams[2 * g + 1].Sum(Score));
+
+        var results = Search(units, capacities, groups, GameCost);
+        var chosen = Pick(results, r =>
+            avoidTeamA is { Count: > 0 } && games.Count == 1 && SameSplit(units, r, avoidTeamA.ToHashSet()));
+
+        var teams = Teams(units, chosen, capacities.Length, out var reserve);
+        var draw = Enumerable.Range(0, games.Count).Select(g => (teams[2 * g], teams[2 * g + 1])).ToList();
+        return new TeamDraw(draw, reserve, broken);
+    }
+
+    // ================= Clash : équipes de 5 avec un rôle chacun =================
+
+    public const int ClashTeamSize = 5;
+
+    /// <summary>
+    /// Poids d'un rôle face à l'écart de niveau (en points d'élo) : le niveau passe d'abord. Pour mettre un joueur à son
+    /// rôle principal plutôt que secondaire, on accepte au plus 100 points d'écart en plus (une division) ; 300 pour éviter un hors rôle.
+    /// </summary>
+    private const int RoleWeight = 100;
+
+    /// <summary>Variété tolérée entre propositions Clash : faible, pour ne jamais sacrifier un rôle principal au hasard.</summary>
+    private const int ClashTolerance = 25;
+
+    private static readonly int[][] RolePermutations = Permutations(ClashTeamSize);
+
+    /// <summary>
+    /// Compose <paramref name="teamCount"/> équipes de 5 pour Clash. Priorité à l'écart de niveau le plus faible
+    /// entre coéquipiers, puis au rôle principal (sinon secondaire, sinon hors rôle). Pas de réserve au sens des
+    /// mini-jeux : les joueurs en trop (quand le total n'est pas un multiple de 5) sont ceux qui rendraient les
+    /// équipes les moins homogènes. Les joueurs liés restent dans la même équipe.
+    /// </summary>
+    /// <param name="roles">
+    /// Rôles du joueur, du principal au secondaire (codes de <see cref="Roles"/>). Null = pas de rôle (Clash ARAM) :
+    /// seul l'écart de niveau compte, et chaque joueur reçoit un rôle vide.
+    /// </param>
+    public static ClashDraw SolveClash(
+        IReadOnlyList<Guid> players,
+        int teamCount,
+        Func<Guid, int> score,
+        Func<Guid, IReadOnlyList<string>>? roles,
+        IEnumerable<PlayerPair>? links = null)
+    {
+        var capacities = Enumerable.Repeat(ClashTeamSize, teamCount).ToArray();
+        var units = BuildUnits(players, capacities, score, played: null, forced: null, links, out var broken);
+        var groups = Enumerable.Range(0, teamCount).Select(t => new[] { t }).ToArray();
+
+        // Coût de chaque rôle pour chaque joueur, calculé une fois (la recherche l'évalue des milliers de fois).
+        var rows = roles is null
+            ? null
+            : players.ToDictionary(id => id, id => Roles.All.Select(r => RoleCost(Fit(roles(id), r.Code))).ToArray());
+
+        long TeamCost(int t, List<Guid>[] teams)
+        {
+            var team = teams[t];
+            if (team.Count == 0)
+                return 0;
+            var scores = team.Select(score).ToList();
+            long spread = scores.Max() - scores.Min();
+            return rows is null ? spread : spread + BestRoleCost(team, rows) * RoleWeight;
+        }
+
+        var results = Search(units, capacities, groups, TeamCost);
+        var chosen = Pick(results, _ => false, ClashTolerance);
+        var teams = Teams(units, chosen, capacities.Length, out var reserve);
+        var withRoles = teams
+            .Select(team => roles is null ? team.ToDictionary(id => id, _ => "") : BestRoles(team, roles).Assignment)
             .ToList();
-        var inPair = new HashSet<Guid>();
-        var validPairs = new List<PlayerPair>();
-        foreach (var pair in pairs)
-            if (!inPair.Contains(pair.A) && !inPair.Contains(pair.B))
+        return new ClashDraw(withRoles, reserve, broken);
+    }
+
+    /// <summary>Meilleure attribution des 5 rôles aux joueurs d'une équipe, et son coût (0 = tous à leur rôle principal).</summary>
+    public static (int Cost, Dictionary<Guid, string> Assignment) BestRoles(IReadOnlyList<Guid> team, Func<Guid, IReadOnlyList<string>> roles)
+    {
+        var assignment = new Dictionary<Guid, string>();
+        if (team.Count == 0)
+            return (0, assignment);
+
+        var best = int.MaxValue;
+        int[]? bestPermutation = null;
+        foreach (var permutation in RolePermutations)
+        {
+            var cost = 0;
+            for (var i = 0; i < team.Count && i < ClashTeamSize; i++)
+                cost += RoleCost(Fit(roles(team[i]), Roles.All[permutation[i]].Code));
+            if (cost < best)
             {
-                validPairs.Add(pair);
-                inPair.Add(pair.A);
-                inPair.Add(pair.B);
+                best = cost;
+                bestPermutation = permutation;
             }
+        }
+        for (var i = 0; i < team.Count && i < ClashTeamSize; i++)
+            assignment[team[i]] = Roles.All[bestPermutation![i]].Code;
+        return (best, assignment);
+    }
+
+    private static int BestRoleCost(List<Guid> team, Dictionary<Guid, int[]> rows)
+    {
+        if (team.Count == 0)
+            return 0;
+        var teamRows = team.Select(id => rows[id]).ToArray();
+        var best = int.MaxValue;
+        foreach (var permutation in RolePermutations)
+        {
+            var cost = 0;
+            for (var i = 0; i < teamRows.Length && i < ClashTeamSize; i++)
+                cost += teamRows[i][permutation[i]];
+            if (cost < best)
+                best = cost;
+        }
+        return best;
+    }
+
+    /// <summary>Rôle donné par rapport aux rôles du joueur.</summary>
+    public static RoleFit Fit(IReadOnlyList<string> playerRoles, string role) =>
+        playerRoles.Count == 0 ? RoleFit.Unknown
+        : playerRoles[0] == role ? RoleFit.Main
+        : playerRoles.Count > 1 && playerRoles[1] == role ? RoleFit.Secondary
+        : RoleFit.OffRole;
+
+    private static int RoleCost(RoleFit fit) => fit switch
+    {
+        RoleFit.Main => 0,
+        RoleFit.Secondary => 1,
+        RoleFit.Unknown => 1,
+        _ => 3,
+    };
+
+    private static int[][] Permutations(int n)
+    {
+        var result = new List<int[]>();
+        void Build(List<int> current, bool[] used)
+        {
+            if (current.Count == n)
+            {
+                result.Add(current.ToArray());
+                return;
+            }
+            for (var i = 0; i < n; i++)
+            {
+                if (used[i])
+                    continue;
+                used[i] = true;
+                current.Add(i);
+                Build(current, used);
+                current.RemoveAt(current.Count - 1);
+                used[i] = false;
+            }
+        }
+        Build(new List<int>(), new bool[n]);
+        return result.ToArray();
+    }
+
+    // ================= Moteur commun =================
+
+    private sealed record Unit(Guid[] Members, int Score, int Priority)
+    {
+        public int Size => Members.Length;
+    }
+
+    /// <summary>Blocs : paires liées et joueurs seuls. Défait des liens si les équipes ne peuvent pas être complétées.</summary>
+    private static List<Unit> BuildUnits(
+        IReadOnlyList<Guid> players, int[] capacities, Func<Guid, int>? score, Func<Guid, int>? played,
+        IReadOnlyCollection<Guid>? forced, IEnumerable<PlayerPair>? links, out List<PlayerPair> broken)
+    {
+        var present = players.ToHashSet();
+        var used = new HashSet<Guid>();
+        var pairs = new List<PlayerPair>();
+        foreach (var link in links ?? Enumerable.Empty<PlayerPair>())
+        {
+            if (link.A == link.B || !present.Contains(link.A) || !present.Contains(link.B) || used.Contains(link.A) || used.Contains(link.B))
+                continue;
+            pairs.Add(link);
+            used.Add(link.A);
+            used.Add(link.B);
+        }
 
         // Chaque équipe de taille impaire a besoin d'au moins un joueur seul : à défaut, on défait des liens.
-        var broken = new List<PlayerPair>();
+        broken = new List<PlayerPair>();
         var singlesNeeded = capacities.Count(c => c % 2 == 1);
-        var singles = players.Count(p => !inPair.Contains(p));
-        while (singles < singlesNeeded && validPairs.Count > 0)
+        var singles = players.Count - 2 * pairs.Count;
+        while (singles < singlesNeeded && pairs.Count > 0)
         {
-            var pair = validPairs[^1];
-            validPairs.RemoveAt(validPairs.Count - 1);
-            broken.Add(pair);
+            broken.Add(pairs[^1]);
+            pairs.RemoveAt(pairs.Count - 1);
             singles += 2;
         }
 
@@ -83,57 +265,95 @@ public static class TeamBalancer
         int Score(Guid id) => score?.Invoke(id) ?? 0;
 
         var units = new List<Unit>();
-        var paired = validPairs.SelectMany(p => new[] { p.A, p.B }).ToHashSet();
-        foreach (var pair in validPairs)
+        var paired = pairs.SelectMany(p => new[] { p.A, p.B }).ToHashSet();
+        foreach (var pair in pairs)
             units.Add(new Unit([pair.A, pair.B], Score(pair.A) + Score(pair.B), Math.Min(Priority(pair.A), Priority(pair.B))));
         foreach (var id in players.Where(p => !paired.Contains(p)))
             units.Add(new Unit([id], Score(id), Priority(id)));
+        return units;
+    }
 
-        // ---------- Recherche ----------
-        var results = new List<(int[] Assignment, long Cost)>();
+    /// <summary>
+    /// Recherche locale depuis plusieurs départs. Le coût = équité (pénalité forte) + somme des coûts de chaque groupe
+    /// d'équipes (une partie pour les mini-jeux, une équipe pour Clash), recalculés seulement là où un échange a eu lieu.
+    /// </summary>
+    private static List<(int[] Assignment, long Cost)> Search(
+        List<Unit> units, int[] capacities, int[][] groups, Func<int, List<Guid>[], long> groupCost)
+    {
+        var rng = Random.Shared;
+        var teamCount = capacities.Length;
+        var groupOf = new int[teamCount];
+        for (var g = 0; g < groups.Length; g++)
+            foreach (var team in groups[g])
+                groupOf[team] = g;
+
+        var results = new List<(int[], long)>();
         for (var restart = 0; restart < Restarts; restart++)
         {
             var assignment = InitialPacking(units, capacities, rng);
-            var cost = Cost(units, assignment, teamCount);
+            var teams = Members(units, assignment, teamCount);
+            var costs = Enumerable.Range(0, groups.Length).Select(g => groupCost(g, teams)).ToArray();
+            var fairness = Fairness(units, assignment, teamCount);
+            var total = costs.Sum() + fairness;
+
             var iterations = 250 * units.Count;
             for (var it = 0; it < iterations; it++)
             {
-                if (!TryMove(units, assignment, teamCount, rng, out var undo))
+                if (!TryMove(units, assignment, teamCount, rng, out var from, out var to, out var undo))
                     continue;
-                var next = Cost(units, assignment, teamCount);
-                if (next <= cost)
-                    cost = next;
+
+                teams = Members(units, assignment, teamCount);
+                var touched = new[] { from, to }.Where(c => c < teamCount).Select(c => groupOf[c]).Distinct().ToArray();
+                var previous = touched.Select(g => costs[g]).ToArray();
+                foreach (var g in touched)
+                    costs[g] = groupCost(g, teams);
+                var nextFairness = Fairness(units, assignment, teamCount);
+                var next = costs.Sum() + nextFairness;
+
+                if (next <= total)
+                {
+                    total = next;
+                    fairness = nextFairness;
+                }
                 else
+                {
                     undo();
+                    for (var k = 0; k < touched.Length; k++)
+                        costs[touched[k]] = previous[k];
+                }
             }
-            results.Add((assignment, cost));
+            results.Add((assignment, total));
         }
-
-        // Une solution parmi les meilleures, si possible différente de l'équipe actuelle.
-        var best = results.Min(r => r.Cost);
-        var near = results.Where(r => r.Cost <= best + Tolerance).ToList();
-        if (avoidTeamA is { Count: > 0 } && games.Count == 1)
-        {
-            var avoid = avoidTeamA.ToHashSet();
-            var different = near.Where(r => !SameSplit(units, r.Assignment, avoid)).ToList();
-            if (different.Count > 0)
-                near = different;
-        }
-        var chosen = near[rng.Next(near.Count)].Assignment;
-
-        // ---------- Résultat ----------
-        var teams = Enumerable.Range(0, teamCount).Select(_ => new List<Guid>()).ToArray();
-        var reserve = new List<Guid>();
-        for (var u = 0; u < units.Count; u++)
-            (chosen[u] < teamCount ? teams[chosen[u]] : reserve).AddRange(units[u].Members);
-
-        var draw = Enumerable.Range(0, games.Count).Select(g => (teams[2 * g], teams[2 * g + 1])).ToList();
-        return new TeamDraw(draw, reserve, broken);
+        return results;
     }
 
-    private sealed record Unit(Guid[] Members, int Score, int Priority)
+    /// <summary>Une solution au hasard parmi les meilleures (à la tolérance près), si possible pas une à éviter.</summary>
+    private static int[] Pick(List<(int[] Assignment, long Cost)> results, Func<int[], bool> avoid, int tolerance = Tolerance)
     {
-        public int Size => Members.Length;
+        var best = results.Min(r => r.Cost);
+        var near = results.Where(r => r.Cost <= best + tolerance).Select(r => r.Assignment).ToList();
+        var different = near.Where(a => !avoid(a)).ToList();
+        if (different.Count > 0)
+            near = different;
+        return near[Random.Shared.Next(near.Count)];
+    }
+
+    private static List<Guid>[] Members(List<Unit> units, int[] assignment, int teamCount)
+    {
+        var teams = Enumerable.Range(0, teamCount).Select(_ => new List<Guid>()).ToArray();
+        for (var u = 0; u < units.Count; u++)
+            if (assignment[u] < teamCount)
+                teams[assignment[u]].AddRange(units[u].Members);
+        return teams;
+    }
+
+    private static List<Guid>[] Teams(List<Unit> units, int[] assignment, int teamCount, out List<Guid> reserve)
+    {
+        reserve = new List<Guid>();
+        for (var u = 0; u < units.Count; u++)
+            if (assignment[u] >= teamCount)
+                reserve.AddRange(units[u].Members);
+        return Members(units, assignment, teamCount);
     }
 
     /// <summary>
@@ -207,25 +427,28 @@ public static class TeamBalancer
     /// Échange aléatoire qui préserve la taille des équipes : deux blocs de même taille,
     /// ou une paire contre deux joueurs seuls d'une même autre équipe (ou de la réserve).
     /// </summary>
-    private static bool TryMove(List<Unit> units, int[] assignment, int teamCount, Random rng, out Action undo)
+    private static bool TryMove(List<Unit> units, int[] assignment, int teamCount, Random rng,
+        out int from, out int to, out Action undo)
     {
         undo = () => { };
         var u = rng.Next(units.Count);
-        var from = assignment[u];
-        var to = rng.Next(teamCount + 1); // équipes + réserve
-        if (to == from)
+        var source = assignment[u];
+        var target = rng.Next(teamCount + 1); // équipes + réserve
+        from = source;
+        to = target;
+        if (target == source)
             return false;
 
-        var inTarget = Enumerable.Range(0, units.Count).Where(x => assignment[x] == to).ToList();
+        var inTarget = Enumerable.Range(0, units.Count).Where(x => assignment[x] == target).ToList();
         if (units[u].Size == 1)
         {
             var candidates = inTarget.Where(x => units[x].Size == 1).ToList();
             if (candidates.Count == 0)
                 return false;
             var v = candidates[rng.Next(candidates.Count)];
-            assignment[u] = to;
-            assignment[v] = from;
-            undo = () => { assignment[u] = from; assignment[v] = to; };
+            assignment[u] = target;
+            assignment[v] = source;
+            undo = () => { assignment[u] = source; assignment[v] = target; };
             return true;
         }
 
@@ -239,70 +462,52 @@ public static class TeamBalancer
         if (canPair && (!canSingles || rng.Next(2) == 0))
         {
             var v = targetPairs[rng.Next(targetPairs.Count)];
-            assignment[u] = to;
-            assignment[v] = from;
-            undo = () => { assignment[u] = from; assignment[v] = to; };
+            assignment[u] = target;
+            assignment[v] = source;
+            undo = () => { assignment[u] = source; assignment[v] = target; };
         }
         else
         {
             var i = rng.Next(targetSingles.Count);
             var j = (i + 1 + rng.Next(targetSingles.Count - 1)) % targetSingles.Count;
             int v = targetSingles[i], w = targetSingles[j];
-            assignment[u] = to;
-            assignment[v] = from;
-            assignment[w] = from;
-            undo = () => { assignment[u] = from; assignment[v] = to; assignment[w] = to; };
+            assignment[u] = target;
+            assignment[v] = source;
+            assignment[w] = source;
+            undo = () => { assignment[u] = source; assignment[v] = target; assignment[w] = target; };
         }
         return true;
     }
 
-    /// <summary>Équité (pénalité forte) + somme des écarts de points entre les deux équipes de chaque partie.</summary>
-    private static long Cost(List<Unit> units, int[] assignment, int teamCount)
+    /// <summary>Nombre de couples (terrain, réserve) où le joueur sur le terrain a plus joué, × pénalité.</summary>
+    private static long Fairness(List<Unit> units, int[] assignment, int teamCount)
     {
-        var sums = new long[teamCount];
-        var maxOnFieldPriority = new List<int>();
-        var reservePriorities = new List<int>();
+        var onField = new List<int>();
+        var inReserve = new List<int>();
         for (var u = 0; u < units.Count; u++)
-        {
-            if (assignment[u] < teamCount)
-            {
-                sums[assignment[u]] += units[u].Score;
-                maxOnFieldPriority.Add(units[u].Priority);
-            }
-            else
-            {
-                reservePriorities.Add(units[u].Priority);
-            }
-        }
+            (assignment[u] < teamCount ? onField : inReserve).Add(units[u].Priority);
+        if (inReserve.Count == 0)
+            return 0;
 
-        long cost = 0;
-        for (var g = 0; g < teamCount / 2; g++)
-            cost += Math.Abs(sums[2 * g] - sums[2 * g + 1]);
-
-        if (reservePriorities.Count > 0)
-        {
-            var unfair = 0;
-            foreach (var onField in maxOnFieldPriority)
-                foreach (var inReserve in reservePriorities)
-                    if (onField > inReserve)
-                        unfair++;
-            cost += unfair * FairnessPenalty;
-        }
-        return cost;
+        var unfair = 0;
+        foreach (var f in onField)
+            foreach (var r in inReserve)
+                if (f > r)
+                    unfair++;
+        return unfair * FairnessPenalty;
     }
 
     private static bool SameSplit(List<Unit> units, int[] assignment, HashSet<Guid> teamA)
     {
         var first = new HashSet<Guid>();
-        for (var u = 0; u < units.Count; u++)
-            if (assignment[u] == 0)
-                first.UnionWith(units[u].Members);
-        if (first.SetEquals(teamA))
-            return true;
         var second = new HashSet<Guid>();
         for (var u = 0; u < units.Count; u++)
-            if (assignment[u] == 1)
+        {
+            if (assignment[u] == 0)
+                first.UnionWith(units[u].Members);
+            else if (assignment[u] == 1)
                 second.UnionWith(units[u].Members);
-        return second.SetEquals(teamA);
+        }
+        return first.SetEquals(teamA) || second.SetEquals(teamA);
     }
 }

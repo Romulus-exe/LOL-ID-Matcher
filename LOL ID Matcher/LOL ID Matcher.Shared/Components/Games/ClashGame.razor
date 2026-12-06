@@ -1,0 +1,283 @@
+@* 🏆 Clash / ❄️ Clash ARAM : le plus de joueurs possible en équipes de 5, avec un rang proche entre coéquipiers ;
+   au Clash, chacun reçoit aussi un rôle (principal de préférence). Pas de réserve ni de suivi des parties :
+   seuls les joueurs en trop (total pas multiple de 5) restent sans équipe. *@
+@inject MiniGameSession Session
+
+<PlayerRoster GameId="@GameId" Players="Players" OnChanged="OnChanged" />
+
+<div class="game-actions">
+    <button type="button" class="btn btn-gold" disabled="@(!Plan.IsValid)" @onclick="Compose">
+        @(Set is null ? "Composer les équipes" : "Autre proposition")
+    </button>
+    @if (Set is not null)
+    {
+        <button type="button" class="btn btn-outline-secondary" @onclick="Reset">Effacer les équipes</button>
+    }
+</div>
+
+<p class="game-note mb-2">
+    @if (!Plan.IsValid)
+    {
+        @(Roster.Count > 0 ? $"{MiniGames.CountRule(GameId)} ({Roster.Count} pour l'instant)." : "")
+    }
+    else
+    {
+        <text>
+            @MiniGames.DescribePlan(GameId, Roster.Count).
+            @(WithRoles ? "Priorité à un rang proche entre coéquipiers, puis au rôle principal." : "Des coéquipiers de rang le plus proche possible.")
+            @if (Plan.Reserve > 0)
+            {
+                <text>Les joueurs sans équipe sont ceux qui creuseraient le plus l'écart de niveau : ajoute-en @(TeamBalancer.ClashTeamSize - Plan.Reserve) pour former une équipe de plus.</text>
+            }
+        </text>
+    }
+</p>
+
+<BrokenLinksWarning Links="brokenLinks" Players="Players" />
+
+@if (WithRoles && NoRoleCount > 0 && Plan.IsValid)
+{
+    <p class="game-note mb-2">
+        ⚠ @NoRoleCount joueur@(NoRoleCount > 1 ? "s" : "") sans rôle renseigné : place@(NoRoleCount > 1 ? "s" : "") là où il manque quelqu'un.
+        Renseigne les rôles dans l'onglet <a href="">Joueurs</a> pour de meilleures équipes.
+    </p>
+}
+
+@if (Set is not null)
+{
+    <div class="clash-teams">
+        @for (var t = 0; t < Set.Games.Count; t++)
+        {
+            var teamIndex = t;
+            var team = Set.Games[t];
+            var scores = team.TeamA.Where(Players.ContainsKey).Select(id => Value(id)).ToList();
+            var average = scores.Count == 0 ? 0 : (int)Math.Round(scores.Average());
+            var spread = scores.Count == 0 ? 0 : scores.Max() - scores.Min();
+            var mains = team.TeamA.Count(id => FitOf(team, id) == RoleFit.Main);
+            <section class="clash-team">
+                <header class="clash-header">
+                    <span class="clash-name">Équipe @(teamIndex + 1)</span>
+                    <span class="clash-meta" title="Moyenne : @average pts">
+                        <img src="@Ranks.ImageUrl(Elo.TierOf(average))" alt="" onerror="this.style.display='none'" />
+                        @Elo.Label(average)
+                    </span>
+                    <span class="clash-meta @(spread > 800 ? "warn" : null)" title="Écart entre le meilleur et le moins bon joueur de l'équipe">
+                        écart @spread pts
+                    </span>
+                    @if (WithRoles)
+                    {
+                        <span class="clash-meta @(mains == team.TeamA.Count ? "good" : null)">@mains/@team.TeamA.Count au rôle principal</span>
+                    }
+                </header>
+                <ul class="clash-list">
+                    @foreach (var id in team.TeamA)
+                    {
+                        if (!Players.TryGetValue(id, out var p))
+                            continue;
+                        var role = Roles.Find(team.Roles.GetValueOrDefault(id));
+                        var fit = FitOf(team, id);
+                        var tier = Ranks.Find(p.RankTier);
+                        <li>
+                            <button type="button" class="clash-row @(WithRoles ? null : "no-roles") @(picked?.Id == id ? "picked" : null)" @onclick="() => Pick(id, teamIndex)">
+                                @if (WithRoles)
+                                {
+                                    <span class="clash-role">
+                                        @if (role is not null)
+                                        {
+                                            <Icon Name="@($"role-{role.Code}")" Size="20" />
+                                            <span>@role.Label</span>
+                                        }
+                                    </span>
+                                }
+                                <span class="rank-slot">
+                                    @if (tier is not null)
+                                    {
+                                        <img src="@Ranks.ImageUrl(tier)" alt="" title="@Ranks.Describe(p)" onerror="this.style.display='none'" />
+                                    }
+                                </span>
+                                <span class="who">
+                                    <span class="name">@MiniGames.DisplayName(p)</span>
+                                    <span class="riot">@p.RiotId</span>
+                                </span>
+                                @if (WithRoles)
+                                {
+                                    <span class="fit fit-@fit.ToString().ToLowerInvariant()">@FitLabel(fit)</span>
+                                }
+                                else
+                                {
+                                    <span class="score">@Value(id)</span>
+                                }
+                                <LinkBadge GameId="@GameId" PlayerId="id" Players="Players" />
+                            </button>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+    </div>
+
+    @if (Set.Reserve.Count > 0)
+    {
+        <div class="clash-reserve">
+            <span class="clash-name">Sans équipe</span>
+            @foreach (var id in Set.Reserve)
+            {
+                if (!Players.TryGetValue(id, out var p))
+                    continue;
+                var tier = Ranks.Find(p.RankTier);
+                <button type="button" class="reserve-chip @(picked?.Id == id ? "picked" : null)" @onclick="() => Pick(id, ReserveIndex)">
+                    @if (tier is not null)
+                    {
+                        <img src="@Ranks.ImageUrl(tier)" alt="" onerror="this.style.display='none'" />
+                    }
+                    <span>@MiniGames.DisplayName(p)</span>
+                    @foreach (var code in WithRoles ? p.Roles : new List<string>())
+                    {
+                        if (Roles.Find(code) is { } r)
+                        {
+                            <span class="reserve-role" title="@r.Label"><Icon Name="@($"role-{r.Code}")" Size="14" /></span>
+                        }
+                    }
+                    <LinkBadge GameId="@GameId" PlayerId="id" Players="Players" />
+                </button>
+            }
+        </div>
+    }
+
+    <p class="hint">
+        @if (picked is { } pick && Players.TryGetValue(pick.Id, out var pickedPlayer))
+        {
+            <text>
+                Clique sur un joueur d'une autre équipe@(Set.Reserve.Count > 0 ? " ou sans équipe" : "") pour l'échanger avec
+                <strong>@MiniGames.DisplayName(pickedPlayer)</strong>@(WithRoles ? ", ou sur un coéquipier pour échanger leurs rôles" : "").
+            </text>
+        }
+        else
+        {
+            <text>
+                Pour ajuster : clique sur un joueur, puis sur un joueur d'une autre équipe@(Set.Reserve.Count > 0 ? " ou sans équipe" : "")
+                @(WithRoles ? " (échange de joueurs) ou un coéquipier (échange de rôles)" : " pour les échanger").
+            </text>
+        }
+    </p>
+}
+
+@code {
+    /// <summary><see cref="MiniGames.ClashId"/> (avec rôles) ou <see cref="MiniGames.ClashAramId"/> (sans rôles).</summary>
+    [Parameter] public string GameId { get; set; } = MiniGames.ClashId;
+
+    private bool WithRoles => GameId == MiniGames.ClashId;
+    private const int ReserveIndex = -1;
+
+    [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<Guid> Roster => Session.Roster(GameId);
+    private MatchSet<ClashTeamSetup>? Set => Session.GetClash(GameId);
+    private GamePlan Plan => MiniGames.Plan(GameId, Roster.Count);
+
+    private IEnumerable<PlayerLink> RosterPlayers => Roster.Where(Players.ContainsKey).Select(id => Players[id]);
+    private int Fallback => Elo.Fallback(RosterPlayers);
+    private int NoRoleCount => RosterPlayers.Count(p => p.Roles.Count == 0);
+
+    /// <summary>Liens qu'il a fallu ignorer à la dernière composition.</summary>
+    private List<PlayerPair> brokenLinks = new();
+
+    /// <summary>Joueur choisi pour un échange : son équipe (-1 = sans équipe).</summary>
+    private (Guid Id, int Team)? picked;
+
+    private int Value(Guid id) => Players.TryGetValue(id, out var p) ? Elo.ScoreOr(p, Fallback).Value : Fallback;
+
+    private IReadOnlyList<string> RolesOf(Guid id) =>
+        Players.TryGetValue(id, out var p) ? p.Roles : Array.Empty<string>();
+
+    private RoleFit FitOf(ClashTeamSetup team, Guid id) =>
+        TeamBalancer.Fit(RolesOf(id), team.Roles.GetValueOrDefault(id) ?? "");
+
+    private static string FitLabel(RoleFit fit) => fit switch
+    {
+        RoleFit.Main => "Principal",
+        RoleFit.Secondary => "Secondaire",
+        RoleFit.Unknown => "Rôle ?",
+        _ => "Hors rôle",
+    };
+
+    private void Compose()
+    {
+        picked = null;
+        var draw = TeamBalancer.SolveClash(Roster, Plan.Games, Value, WithRoles ? RolesOf : null, Session.Links(GameId));
+        brokenLinks = draw.BrokenLinks;
+
+        Session.SetClash(GameId, new MatchSet<ClashTeamSetup>
+        {
+            Games = draw.Teams.Select(roles => ToTeam(roles)).ToList(),
+            Reserve = draw.Reserve.OrderByDescending(Value).ToList(),
+        });
+        Session.Save();
+    }
+
+    /// <summary>Joueurs rangés dans l'ordre des rôles (Top, Jungle, Mid, ADC, Support) ; sans rôle, du meilleur rang au moins bon.</summary>
+    private ClashTeamSetup ToTeam(Dictionary<Guid, string> roles)
+    {
+        var team = new ClashTeamSetup { Roles = roles };
+        team.Set(WithRoles
+            ? roles.OrderBy(r => Roles.All.ToList().FindIndex(x => x.Code == r.Value)).Select(r => r.Key)
+            : roles.Keys.OrderByDescending(Value), []);
+        return team;
+    }
+
+    /// <summary>Rôles d'une équipe recalculés après un échange (rôle vide au Clash ARAM).</summary>
+    private Dictionary<Guid, string> RolesFor(List<Guid> members) =>
+        WithRoles ? TeamBalancer.BestRoles(members, RolesOf).Assignment : members.ToDictionary(id => id, _ => "");
+
+    /// <summary>
+    /// Deux joueurs d'équipes différentes (ou avec un joueur sans équipe) : on les échange et on refait les rôles des équipes touchées.
+    /// Deux coéquipiers : on échange leurs rôles.
+    /// </summary>
+    private async Task Pick(Guid id, int team)
+    {
+        if (picked?.Id == id)
+        {
+            picked = null;
+            return;
+        }
+        if (picked is not { } first)
+        {
+            picked = (id, team);
+            return;
+        }
+
+        picked = null;
+        var set = Set!;
+        if (first.Team == team && (team == ReserveIndex || !WithRoles))
+        {
+            // Même groupe sans rôle à échanger : on change simplement de joueur choisi.
+            picked = (id, team);
+            return;
+        }
+        if (first.Team == team)
+        {
+            var roles = set.Games[team].Roles;
+            (roles[first.Id], roles[id]) = (roles[id], roles[first.Id]);
+            set.Games[team] = ToTeam(roles);
+        }
+        else
+        {
+            var listA = first.Team == ReserveIndex ? set.Reserve : set.Games[first.Team].TeamA;
+            var listB = team == ReserveIndex ? set.Reserve : set.Games[team].TeamA;
+            listA[listA.IndexOf(first.Id)] = id;
+            listB[listB.IndexOf(id)] = first.Id;
+            foreach (var t in new[] { first.Team, team }.Where(t => t != ReserveIndex))
+                set.Games[t] = ToTeam(RolesFor(set.Games[t].TeamA));
+        }
+        Session.Save();
+        await OnChanged.InvokeAsync();
+    }
+
+    private void Reset()
+    {
+        picked = null;
+        brokenLinks = new();
+        Session.ResetGame(GameId);
+    }
+}

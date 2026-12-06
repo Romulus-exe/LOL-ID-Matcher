@@ -193,11 +193,11 @@
             <span class="minigame-label">
                 @if (SelectedCount == 0)
                 {
-                    <text>Coche des joueurs pour les ajouter à un mini-jeu :</text>
+                    <text>Coche des joueurs pour les ajouter à un mini-jeu ou un tournoi :</text>
                 }
                 else
                 {
-                    <text>Ajouter les <strong>@SelectedCount</strong> coché@(SelectedCount > 1 ? "s" : "") à un mini-jeu :</text>
+                    <text>Ajouter les <strong>@SelectedCount</strong> coché@(SelectedCount > 1 ? "s" : "") à un mini-jeu ou un tournoi :</text>
                 }
             </span>
             @foreach (var game in MiniGames.All)
@@ -682,11 +682,11 @@
 
     // ---------- Mini-jeux ----------
 
-    /// <summary>Inscrit les joueurs cochés au mini-jeu puis ouvre l'onglet Mini-jeux sur ce jeu.</summary>
+    /// <summary>Inscrit les joueurs cochés au jeu puis ouvre son onglet (Mini-jeux ou Tournois) sur ce jeu.</summary>
     private void AddSelectionToGame(string gameId)
     {
         MiniGameSession.Add(gameId, players.Where(p => p.Selected).Select(p => p.Id));
-        Navigation.NavigateTo($"mini-jeux?jeu={Uri.EscapeDataString(gameId)}");
+        Navigation.NavigateTo($"{MiniGames.PageFor(gameId)}?jeu={Uri.EscapeDataString(gameId)}");
     }
 
     // ---------- Rangs ----------
