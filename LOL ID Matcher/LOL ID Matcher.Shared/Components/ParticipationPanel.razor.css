@@ -40,6 +40,52 @@
             font-weight: 700;
         }
 
+    .participation-list.with-roles {
+        grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    }
+
+        .participation-list.with-roles li {
+            grid-template-columns: 20px minmax(5rem, 1fr) 3.5rem 1.8rem auto;
+        }
+
+.p-roles {
+    display: inline-flex;
+    gap: 0.2rem;
+}
+
+    .p-roles span, .roles-legend span {
+        font-size: 0.72rem;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        min-width: 1.5rem;
+        text-align: center;
+        padding: 0.02rem 0.3rem;
+        border-radius: 2px;
+        border: 1px solid;
+    }
+
+.r-main {
+    color: var(--lol-accent-strong);
+    background: rgba(200, 155, 60, 0.18);
+    border-color: var(--lol-gold-2) !important;
+}
+
+.r-second {
+    color: var(--lol-blue-2);
+    border-color: var(--lol-blue-3) !important;
+}
+
+.r-off {
+    color: #e8a33d;
+    border-color: #9a6a1f !important;
+}
+
+.roles-legend {
+    font-size: 0.82rem;
+    color: var(--bs-secondary-color);
+    margin: 0 0 0.5rem;
+}
+
 .p-rank img {
     width: 20px;
     height: 20px;

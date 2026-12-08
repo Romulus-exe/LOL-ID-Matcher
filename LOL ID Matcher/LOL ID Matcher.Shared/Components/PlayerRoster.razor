@@ -100,6 +100,15 @@
                             <Icon Name="link" Size="14" />
                         </button>
                     }
+                    @if (Session.UsesRoles(GameId) && Roles.Find(p.Roles.FirstOrDefault()) is { } mainRole)
+                    {
+                        var required = Session.IsMainRequired(GameId, id);
+                        <button type="button" class="main-role @(required ? "on" : null)" aria-pressed="@(required ? "true" : "false")"
+                                title="@(required ? $"Doit jouer son rôle principal ({mainRole.Label}) : cliquer pour retirer" : $"Exiger son rôle principal ({mainRole.Label}) au prochain tirage")"
+                                @onclick="() => ToggleRequiredMainAsync(id)">
+                            <Icon Name="@($"role-{mainRole.Code}")" Size="14" />
+                        </button>
+                    }
                     @if (HasReserve)
                     {
                         <button type="button" class="pin @(forced ? "on" : null)" aria-pressed="@(forced ? "true" : "false")"
@@ -252,6 +261,12 @@
             linkingFrom = id;
             return;
         }
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task ToggleRequiredMainAsync(Guid id)
+    {
+        Session.ToggleRequiredMain(GameId, id);
         await OnChanged.InvokeAsync();
     }
 

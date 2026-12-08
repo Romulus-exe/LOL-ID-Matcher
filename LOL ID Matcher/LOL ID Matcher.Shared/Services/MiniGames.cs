@@ -34,6 +34,7 @@ public static class MiniGames
     public const string OugaBougaId = "ouga-bouga-machette";
     public const string DodgeballId = "dodgeball";
     public const string RandomFiveId = "5v5-aleatoire";
+    public const string ClassicFiveId = "5v5";
     public const string ClashId = "clash";
     public const string ClashAramId = "clash-aram";
 
@@ -54,6 +55,10 @@ public static class MiniGames
             "Oubliez les muscles, place à la souplesse. Cette fois, on danse entre les projectiles. " +
             "Amis des hitbox douteuses, bon courage : il va falloir slalomer pour survivre.",
             "1v5 ou 5v5"),
+        new(ClassicFiveId, "5v5", "⚔️", "5v5",
+            "Le 5v5 classique entre amis : des équipes au niveau équilibré, et si tu le souhaites, chacun à son rôle. " +
+            "Les rôles tournent pour que ce ne soit pas toujours le même qui joue hors rôle.",
+            "10 joueurs par partie"),
         new(RandomFiveId, "5v5 Aléatoire", "🎴", "5v5 Aléatoire",
             "Et si on pimentait un peu le 5v5 classique en le mixant avec un des principes de l'ARAM ? " +
             "C'est le moment de montrer votre capacité d'adaptation pour prouver que ce n'est pas le champion qui fait la différence !",
@@ -72,13 +77,19 @@ public static class MiniGames
     public static bool IsClash(string gameId) => gameId is ClashId or ClashAramId;
 
     /// <summary>Jeux qui se jouent en équipes : on peut y lier deux joueurs.</summary>
-    public static bool HasTeams(string gameId) => gameId is RandomFiveId or DodgeballId || IsClash(gameId);
+    public static bool HasTeams(string gameId) => IsFiveVsFive(gameId) || gameId == DodgeballId || IsClash(gameId);
+
+    /// <summary>Parties de 5v5 équilibrées sur le niveau : 5v5 Aléatoire et 5v5.</summary>
+    public static bool IsFiveVsFive(string gameId) => gameId is RandomFiveId or ClassicFiveId;
 
     /// <summary>
     /// Jeux avec une réserve gérée (épingles, priorité à ceux qui ont le moins joué, suivi des participations).
     /// Pas Clash : le but y est de faire jouer le plus de monde, les joueurs en trop sont seulement « sans équipe ».
     /// </summary>
-    public static bool HasReserve(string gameId) => gameId is RandomFiveId or DodgeballId;
+    public static bool HasReserve(string gameId) => IsFiveVsFive(gameId) || gameId == DodgeballId;
+
+    /// <summary>Jeux où chaque joueur reçoit un rôle (suivi des rôles joués, rôle principal obligatoire).</summary>
+    public static bool TracksRoles(string gameId) => gameId == ClassicFiveId;
 
     /// <summary>Suivi des parties jouées (bouton « Partie jouée », panneau Participations).</summary>
     public static bool TracksParticipation(string gameId) => !IsClash(gameId);
@@ -106,6 +117,7 @@ public static class MiniGames
             }
 
             case RandomFiveId:
+            case ClassicFiveId:
             {
                 var games = count / FiveVsFiveSize;
                 return new(Enumerable.Repeat(FiveVsFiveSize, games).ToList(), count - games * FiveVsFiveSize);
@@ -159,7 +171,7 @@ public static class MiniGames
     {
         OugaBougaId => "Il faut au moins 4 joueurs (2, 4, 8, 16… pour un tableau parfait)",
         DodgeballId => "Il faut au moins 6 joueurs (6 par partie en 1v5, 10 en 5v5)",
-        RandomFiveId => "Il faut au moins 10 joueurs (10 par partie)",
+        RandomFiveId or ClassicFiveId => "Il faut au moins 10 joueurs (10 par partie)",
         ClashId or ClashAramId => "Il faut au moins 5 joueurs (5 par équipe)",
         _ => "",
     };

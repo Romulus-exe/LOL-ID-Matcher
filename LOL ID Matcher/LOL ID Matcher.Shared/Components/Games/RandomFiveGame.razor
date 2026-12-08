@@ -1,7 +1,17 @@
-@* 🎴 5v5 Aléatoire : parties de 5v5 équilibrées sur l'élo (réserve si besoin), ajustables à la main. *@
+@* ⚔️ 5v5 et 🎴 5v5 Aléatoire : parties de 5v5 équilibrées sur l'élo (réserve si besoin), ajustables à la main.
+   5v5 uniquement : un rôle par joueur, rôle principal obligatoire, rotation (ceux qui ont le plus joué secondaire
+   ou hors rôle passent en priorité sur leur rôle principal). *@
 @inject MiniGameSession Session
 
 <PlayerRoster GameId="@GameId" Players="Players" OnChanged="OnChanged" />
+
+@if (UseRoles)
+{
+    <p class="game-note mb-2">
+        Chacun reçoit un rôle, de préférence son principal. Ceux qui ont le plus joué secondaire ou hors rôle passent en priorité
+        sur leur rôle principal ; l'icône de rôle à côté d'un inscrit rend son rôle principal obligatoire.
+    </p>
+}
 
 <div class="game-actions">
     <button type="button" class="btn btn-gold" disabled="@(!Plan.IsValid)" @onclick="Balance">
@@ -31,6 +41,21 @@
 <ForcedWarning GameId="@GameId" />
 <BrokenLinksWarning Links="brokenLinks" Players="Players" />
 
+@if (UseRoles && Session.RequiredMain(GameId).Count > 0)
+{
+    <p class="game-note mb-2">
+        Rôle principal obligatoire au prochain tirage :
+        @string.Join(", ", Session.RequiredMain(GameId).Where(Players.ContainsKey).Select(id => MiniGames.DisplayName(Players[id]))).
+    </p>
+}
+@if (UnmetRequired.Count > 0)
+{
+    <div class="alert alert-warning py-2">
+        Impossible de mettre tout le monde sur son rôle principal obligatoire (deux joueurs exigent le même rôle dans une équipe ?) :
+        @string.Join(", ", UnmetRequired.Select(id => MiniGames.DisplayName(Players[id]))).
+    </div>
+}
+
 @if (Set is not null)
 {
     @if (UnrankedCount > 0)
@@ -45,13 +70,14 @@
 }
 
 @code {
-    private const string GameId = MiniGames.RandomFiveId;
+    /// <summary><see cref="MiniGames.RandomFiveId"/> (sans rôles) ou <see cref="MiniGames.ClassicFiveId"/> (rôles en option).</summary>
+    [Parameter] public string GameId { get; set; } = MiniGames.RandomFiveId;
 
     [Parameter, EditorRequired] public IReadOnlyDictionary<Guid, PlayerLink> Players { get; set; } = new Dictionary<Guid, PlayerLink>();
     [Parameter] public EventCallback OnChanged { get; set; }
 
     private IReadOnlyList<Guid> Roster => Session.Roster(GameId);
-    private MatchSet<TeamSetup>? Set => Session.RandomFive;
+    private MatchSet<TeamSetup>? Set => Session.GetFive(GameId);
     private GamePlan Plan => MiniGames.Plan(GameId, Roster.Count);
 
     private IEnumerable<PlayerLink> RosterPlayers => Roster.Where(Players.ContainsKey).Select(id => Players[id]);
@@ -65,6 +91,14 @@
 
     private RenderFragment<Guid> PlayedBadgeFragment => id => __builder =>
     {
+        var match = UseRoles ? Set?.Games.FirstOrDefault(g => g.Roles.ContainsKey(id)) : null;
+        if (match is not null && Roles.Find(match.Roles[id]) is { } role)
+        {
+            var fit = TeamBalancer.Fit(RolesOf(id), role.Code);
+            <span class="role-chip fit-@fit.ToString().ToLowerInvariant()" title="@role.Label · @FitLabel(fit)">
+                <Icon Name="@($"role-{role.Code}")" Size="14" /> @role.Label
+            </span>
+        }
         <LinkBadge GameId="@GameId" PlayerId="id" Players="Players" />
         <ForcedBadge GameId="@GameId" PlayerId="id" />
         <PlayedBadge GameId="@GameId" PlayerId="id" />
@@ -72,7 +106,7 @@
 
     private RenderFragment<int> GameHeader => index => __builder =>
     {
-        <RecordMatchButton GameId="@GameId" Match="Set!.Games[index]" OnChanged="OnChanged" />
+        <RecordMatchButton GameId="@GameId" Match="Set!.Games[index]" Fits="@(UseRoles ? FitsOf : null)" OnChanged="OnChanged" />
     };
 
     private void Balance()
@@ -84,14 +118,14 @@
         var current = Set is { Games.Count: 1, Reserve.Count: 0 } ? Set.Games[0].TeamA : null;
         var draw = TeamBalancer.Solve(Roster, Shapes(Plan.Games), Value,
             played: id => Session.PlayedCount(GameId, id), forced: Session.Forced(GameId),
-            links: Session.Links(GameId), avoidTeamA: current);
+            links: Session.Links(GameId), avoidTeamA: current, roles: UseRoles ? RolePrefs() : null);
         brokenLinks = draw.BrokenLinks;
 
-        Session.RandomFive = new MatchSet<TeamSetup>
+        Session.SetFive(GameId, new MatchSet<TeamSetup>
         {
-            Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, Value)).ToList(),
+            Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, draw.Roles)).ToList(),
             Reserve = draw.Reserve.OrderByDescending(Value).ToList(),
-        };
+        });
         Session.Save();
     }
 
@@ -108,26 +142,85 @@
         var onField = set.Games.SelectMany(g => g.AllPlayers).ToList();
         var current = set.Games.Count == 1 ? set.Games[0].TeamA : null;
         var draw = TeamBalancer.Solve(onField, Shapes(set.Games.Count), Value,
-            links: Session.Links(GameId), avoidTeamA: current);
+            links: Session.Links(GameId), avoidTeamA: current, roles: UseRoles ? RolePrefs() : null);
         brokenLinks = draw.BrokenLinks;
 
-        set.Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, Value)).ToList();
+        set.Games = draw.Games.Select(g => ToMatch(g.TeamA, g.TeamB, draw.Roles)).ToList();
         Session.Save();
     }
+
+    private bool UseRoles => Session.UsesRoles(GameId);
+
+    private IReadOnlyList<string> RolesOf(Guid id) =>
+        Players.TryGetValue(id, out var p) ? p.Roles : Array.Empty<string>();
+
+    /// <summary>
+    /// Préférences de rôles : rôle principal obligatoire pour les joueurs choisis, et priorité au rôle principal
+    /// pour ceux qui ont le plus joué secondaire ou hors rôle (écart avec le moins « endetté » du groupe, plafonné).
+    /// </summary>
+    private RolePreferences RolePrefs()
+    {
+        var debts = Roster.ToDictionary(id => id, id => Session.RoleStatsOf(GameId, id).Debt);
+        var min = debts.Count == 0 ? 0 : debts.Values.Min();
+        return new RolePreferences(RolesOf, id => 1 + Math.Clamp(debts.GetValueOrDefault(id) - min, 0, 4), Session.RequiredMain(GameId));
+    }
+
+    private IReadOnlyDictionary<Guid, RoleFit> FitsOf(TeamSetup match) =>
+        match.Roles.ToDictionary(r => r.Key, r => TeamBalancer.Fit(RolesOf(r.Key), r.Value));
+
+    /// <summary>Joueurs au rôle principal obligatoire qui jouent, mais pas sur leur rôle principal.</summary>
+    private List<Guid> UnmetRequired => Set is null || !UseRoles
+        ? new()
+        : Set.Games.SelectMany(g => g.Roles)
+            .Where(r => Session.IsMainRequired(GameId, r.Key) && Players.ContainsKey(r.Key) &&
+                        TeamBalancer.Fit(RolesOf(r.Key), r.Value) != RoleFit.Main)
+            .Select(r => r.Key)
+            .ToList();
+
+    private static string FitLabel(RoleFit fit) => fit switch
+    {
+        RoleFit.Main => "rôle principal",
+        RoleFit.Secondary => "rôle secondaire",
+        RoleFit.Unknown => "rôles non renseignés",
+        _ => "hors rôle",
+    };
 
     private static List<GameShape> Shapes(int games) =>
         Enumerable.Repeat(new GameShape(MiniGames.FiveVsFiveSize / 2, MiniGames.FiveVsFiveSize / 2), games).ToList();
 
-    /// <summary>Meilleurs joueurs en haut de chaque équipe.</summary>
-    private static TeamSetup ToMatch(List<Guid> teamA, List<Guid> teamB, Func<Guid, int> value)
+    /// <summary>Joueurs rangés par rôle (Top, Jungle, Mid, ADC, Support) dans chaque équipe.</summary>
+    private static TeamSetup ToMatch(List<Guid> teamA, List<Guid> teamB, IReadOnlyDictionary<Guid, string> roles)
     {
-        var match = new TeamSetup();
-        match.Set(teamA.OrderByDescending(value), teamB.OrderByDescending(value));
+        int Order(Guid id) => roles.TryGetValue(id, out var r) ? Roles.All.ToList().FindIndex(x => x.Code == r) : 99;
+        var match = new TeamSetup
+        {
+            Roles = teamA.Concat(teamB).Where(roles.ContainsKey).ToDictionary(id => id, id => roles[id]),
+        };
+        match.Set(teamA.OrderBy(Order), teamB.OrderBy(Order));
         return match;
+    }
+
+    /// <summary>Après un échange manuel : rôles recalculés pour chaque équipe (les parties déjà comptées restent).</summary>
+    private void ReassignRoles()
+    {
+        var prefs = UseRoles ? RolePrefs() : null;
+        Set!.Games = Set.Games.Select(g =>
+        {
+            var roles = prefs is null
+                ? new Dictionary<Guid, string>()
+                : TeamBalancer.AssignRoles(g.TeamA, prefs)
+                    .Concat(TeamBalancer.AssignRoles(g.TeamB, prefs))
+                    .ToDictionary(r => r.Key, r => r.Value);
+            var match = ToMatch(g.TeamA, g.TeamB, roles);
+            match.Recordings = g.Recordings;
+            match.RoleRecordings = g.RoleRecordings;
+            return match;
+        }).ToList();
     }
 
     private async Task SwappedAsync()
     {
+        ReassignRoles();
         Session.Save();
         await OnChanged.InvokeAsync();
     }

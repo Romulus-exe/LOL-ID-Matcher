@@ -15,6 +15,12 @@ public class TeamSetup
     /// </summary>
     public List<List<Guid>> Recordings { get; set; } = new();
 
+    /// <summary>Rôle attribué à chaque joueur dans cette composition (codes de <see cref="LOL_ID_Matcher.Shared.Services.Roles"/>), si le jeu en donne.</summary>
+    public Dictionary<Guid, string> Roles { get; set; } = new();
+
+    /// <summary>Pour chaque « Partie jouée » (même ordre que <see cref="Recordings"/>) : rôle principal, secondaire ou hors rôle de chaque joueur.</summary>
+    public List<Dictionary<Guid, RoleFit>> RoleRecordings { get; set; } = new();
+
     /// <summary>Ancien format (une seule partie comptée) : repris dans <see cref="Recordings"/> au chargement.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Guid>? RecordedPlayers { get; set; }
@@ -81,8 +87,31 @@ public sealed class DodgeballSetup : TeamSetup
 /// <summary>Équipe Clash : 5 joueurs (dans <see cref="TeamSetup.TeamA"/>) et le rôle de chacun.</summary>
 public sealed class ClashTeamSetup : TeamSetup
 {
-    /// <summary>Rôle attribué à chaque joueur (codes de <see cref="LOL_ID_Matcher.Shared.Services.Roles"/>).</summary>
-    public Dictionary<Guid, string> Roles { get; set; } = new();
+}
+
+/// <summary>Nombre de parties jouées par un joueur à son rôle principal, à son rôle secondaire et hors rôle.</summary>
+public sealed class RoleStats
+{
+    public int Main { get; set; }
+    public int Secondary { get; set; }
+    public int OffRole { get; set; }
+
+    /// <summary>« Dette » de rôle : plus elle est haute, plus le joueur doit passer en priorité sur son rôle principal.</summary>
+    [JsonIgnore]
+    public int Debt => Secondary + 2 * OffRole;
+
+    [JsonIgnore]
+    public bool IsEmpty => Main == 0 && Secondary == 0 && OffRole == 0;
+
+    public void Add(RoleFit fit, int delta)
+    {
+        switch (fit)
+        {
+            case RoleFit.Main: Main = Math.Max(0, Main + delta); break;
+            case RoleFit.Secondary: Secondary = Math.Max(0, Secondary + delta); break;
+            case RoleFit.OffRole: OffRole = Math.Max(0, OffRole + delta); break;
+        }
+    }
 }
 
 /// <summary>Parties en cours d'un mini-jeu en équipes, et joueurs en réserve.</summary>
@@ -108,6 +137,8 @@ public sealed class MiniGameSession
     private readonly Dictionary<string, List<Guid>> _rosters = new();
     private readonly Dictionary<string, Dictionary<Guid, int>> _played = new();
     private readonly Dictionary<string, HashSet<Guid>> _forced = new();
+    private readonly Dictionary<string, HashSet<Guid>> _requiredMain = new();
+    private readonly Dictionary<string, Dictionary<Guid, RoleStats>> _roleStats = new();
     private readonly Dictionary<string, List<PlayerPair>> _links = new();
     private readonly Dictionary<string, string> _activeByCategory = new();
     private Bracket? _tournament;
@@ -132,6 +163,23 @@ public sealed class MiniGameSession
 
     /// <summary>Parties du 5v5 Aléatoire. Après une modification directe, appeler <see cref="Save"/>.</summary>
     public MatchSet<TeamSetup>? RandomFive { get; set; }
+
+    /// <summary>Parties du 5v5. Après une modification directe, appeler <see cref="Save"/>.</summary>
+    public MatchSet<TeamSetup>? ClassicFive { get; set; }
+
+    /// <summary>Parties du 5v5 Aléatoire ou du 5v5.</summary>
+    public MatchSet<TeamSetup>? GetFive(string gameId) => gameId == MiniGames.ClassicFiveId ? ClassicFive : RandomFive;
+
+    public void SetFive(string gameId, MatchSet<TeamSetup>? set)
+    {
+        if (gameId == MiniGames.ClassicFiveId)
+            ClassicFive = set;
+        else
+            RandomFive = set;
+    }
+
+    /// <summary>Vrai si ce jeu attribue des rôles (le 5v5).</summary>
+    public bool UsesRoles(string gameId) => MiniGames.TracksRoles(gameId);
 
     /// <summary>Équipes Clash. Après une modification directe, appeler <see cref="Save"/>.</summary>
     public MatchSet<ClashTeamSetup>? Clash { get; set; }
@@ -194,6 +242,8 @@ public sealed class MiniGameSession
     {
         if (_forced.TryGetValue(gameId, out var forced))
             forced.Remove(player);
+        if (_requiredMain.TryGetValue(gameId, out var required))
+            required.Remove(player);
         if (_links.TryGetValue(gameId, out var links))
             links.RemoveAll(l => l.Contains(player));
         if (_rosters.TryGetValue(gameId, out var list) && list.Remove(player))
@@ -237,7 +287,7 @@ public sealed class MiniGameSession
     {
         IEnumerable<List<Guid>>? groups = gameId switch
         {
-            MiniGames.RandomFiveId when RandomFive is { } five =>
+            MiniGames.RandomFiveId or MiniGames.ClassicFiveId when GetFive(gameId) is { } five =>
                 five.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(five.Reserve),
             MiniGames.DodgeballId when Dodgeball is { } dodge =>
                 dodge.Games.SelectMany(g => new[] { g.TeamA, g.TeamB }).Append(dodge.Reserve),
@@ -246,6 +296,49 @@ public sealed class MiniGameSession
             _ => null,
         };
         return groups?.Any(group => group.Contains(a) && group.Contains(b));
+    }
+
+    // ---------- Rôle principal obligatoire (5v5 Aléatoire) ----------
+
+    /// <summary>Joueurs qui doivent absolument jouer leur rôle principal au prochain tirage.</summary>
+    public IReadOnlyCollection<Guid> RequiredMain(string gameId) =>
+        _requiredMain.TryGetValue(gameId, out var set) ? set : Array.Empty<Guid>();
+
+    public bool IsMainRequired(string gameId, Guid player) =>
+        _requiredMain.TryGetValue(gameId, out var set) && set.Contains(player);
+
+    public void ToggleRequiredMain(string gameId, Guid player)
+    {
+        if (!Roster(gameId).Contains(player))
+            return;
+        if (!_requiredMain.TryGetValue(gameId, out var set))
+            _requiredMain[gameId] = set = new HashSet<Guid>();
+        if (!set.Remove(player))
+            set.Add(player);
+        Save();
+    }
+
+    /// <summary>Parties jouées par ce joueur à son rôle principal, secondaire et hors rôle, pour ce jeu.</summary>
+    public RoleStats RoleStatsOf(string gameId, Guid player) =>
+        _roleStats.TryGetValue(gameId, out var stats) && stats.TryGetValue(player, out var s) ? s : new RoleStats();
+
+    public bool HasRoleStats(string gameId) =>
+        _roleStats.TryGetValue(gameId, out var stats) && stats.Values.Any(s => !s.IsEmpty);
+
+    private void AddRoleStats(string gameId, IReadOnlyDictionary<Guid, RoleFit> fits, int delta)
+    {
+        if (fits.Count == 0)
+            return;
+        if (!_roleStats.TryGetValue(gameId, out var stats))
+            _roleStats[gameId] = stats = new Dictionary<Guid, RoleStats>();
+        foreach (var (id, fit) in fits)
+        {
+            if (!stats.TryGetValue(id, out var s))
+                stats[id] = s = new RoleStats();
+            s.Add(fit, delta);
+            if (s.IsEmpty)
+                stats.Remove(id);
+        }
     }
 
     // ---------- Joueurs épinglés (jouent forcément) ----------
@@ -274,11 +367,11 @@ public sealed class MiniGameSession
     {
         _rosters.Remove(gameId);
         _forced.Remove(gameId);
+        _requiredMain.Remove(gameId);
         _links.Remove(gameId);
         ResetGame(gameId);
     }
 
-    /// <summary>Réinitialise tous les mini-jeux (les participations restent).</summary>
     /// <summary>Réinitialise tous les jeux d'un onglet (les participations restent).</summary>
     public void ClearCategory(string category)
     {
@@ -286,6 +379,7 @@ public sealed class MiniGameSession
         {
             _rosters.Remove(game.Id);
             _forced.Remove(game.Id);
+            _requiredMain.Remove(game.Id);
             _links.Remove(game.Id);
             ResetGame(game.Id, save: false);
         }
@@ -299,7 +393,7 @@ public sealed class MiniGameSession
     public void Prune(IReadOnlySet<Guid> existing)
     {
         var changed = false;
-        foreach (var set in _forced.Values)
+        foreach (var set in _forced.Values.Concat(_requiredMain.Values))
             changed |= set.RemoveWhere(id => !existing.Contains(id)) > 0;
         foreach (var list in _links.Values)
             changed |= list.RemoveAll(l => !existing.Contains(l.A) || !existing.Contains(l.B)) > 0;
@@ -323,6 +417,7 @@ public sealed class MiniGameSession
         switch (gameId)
         {
             case MiniGames.RandomFiveId: RandomFive = null; break;
+            case MiniGames.ClassicFiveId: ClassicFive = null; break;
             case MiniGames.ClashId: Clash = null; break;
             case MiniGames.ClashAramId: ClashAram = null; break;
             case MiniGames.DodgeballId: Dodgeball = null; break;
@@ -346,11 +441,18 @@ public sealed class MiniGameSession
         _played.TryGetValue(gameId, out var counts) ? counts : new Dictionary<Guid, int>();
 
     /// <summary>Compte une partie de plus pour les joueurs de cette composition (cliquable à chaque partie).</summary>
-    public void RecordMatch(string gameId, TeamSetup match)
+    /// <param name="fits">Rôle principal, secondaire ou hors rôle de chaque joueur dans cette partie (jeux avec rôles).</param>
+    public void RecordMatch(string gameId, TeamSetup match, IReadOnlyDictionary<Guid, RoleFit>? fits = null)
     {
         var players = match.AllPlayers.ToList();
         match.Recordings.Add(players);
+        // Liste parallèle à Recordings (complétée si elle date d'avant le suivi des rôles).
+        while (match.RoleRecordings.Count < match.Recordings.Count - 1)
+            match.RoleRecordings.Add(new Dictionary<Guid, RoleFit>());
+        var recordedFits = fits?.ToDictionary(f => f.Key, f => f.Value) ?? new Dictionary<Guid, RoleFit>();
+        match.RoleRecordings.Add(recordedFits);
         Increment(gameId, players, +1);
+        AddRoleStats(gameId, recordedFits, +1);
         Save();
     }
 
@@ -362,6 +464,11 @@ public sealed class MiniGameSession
         var last = match.Recordings[^1];
         match.Recordings.RemoveAt(match.Recordings.Count - 1);
         Increment(gameId, last, -1);
+        if (match.RoleRecordings.Count > match.Recordings.Count)
+        {
+            AddRoleStats(gameId, match.RoleRecordings[^1], -1);
+            match.RoleRecordings.RemoveAt(match.RoleRecordings.Count - 1);
+        }
         Save();
     }
 
@@ -387,9 +494,13 @@ public sealed class MiniGameSession
     public void ResetPlayed(string gameId)
     {
         _played.Remove(gameId);
+        _roleStats.Remove(gameId);
         // Les parties en cours ne sont plus comptées : on peut les valider à nouveau.
         foreach (var match in Matches(gameId))
+        {
             match.Recordings.Clear();
+            match.RoleRecordings.Clear();
+        }
         if (gameId == MiniGames.OugaBougaId)
             TournamentRecorded = new List<Guid>();
         Save();
@@ -397,7 +508,7 @@ public sealed class MiniGameSession
 
     private IEnumerable<TeamSetup> Matches(string gameId) => gameId switch
     {
-        MiniGames.RandomFiveId => RandomFive?.Games ?? Enumerable.Empty<TeamSetup>(),
+        MiniGames.RandomFiveId or MiniGames.ClassicFiveId => GetFive(gameId)?.Games ?? Enumerable.Empty<TeamSetup>(),
         MiniGames.ClashId or MiniGames.ClashAramId => GetClash(gameId)?.Games.Cast<TeamSetup>() ?? Enumerable.Empty<TeamSetup>(),
         MiniGames.DodgeballId => Dodgeball?.Games.Cast<TeamSetup>() ?? Enumerable.Empty<TeamSetup>(),
         _ => Enumerable.Empty<TeamSetup>(),
@@ -430,6 +541,7 @@ public sealed class MiniGameSession
             ActiveByCategory = new Dictionary<string, string>(_activeByCategory),
             Rosters = _rosters.ToDictionary(r => r.Key, r => r.Value.ToList()),
             RandomFive = RandomFive,
+            ClassicFive = ClassicFive,
             Dodgeball = Dodgeball,
             Clash = Clash,
             ClashAram = ClashAram,
@@ -437,6 +549,8 @@ public sealed class MiniGameSession
             TournamentRecorded = TournamentRecorded.ToList(),
             Played = _played.ToDictionary(p => p.Key, p => new Dictionary<Guid, int>(p.Value)),
             Forced = _forced.Where(f => f.Value.Count > 0).ToDictionary(f => f.Key, f => f.Value.ToList()),
+            RequiredMain = _requiredMain.Where(f => f.Value.Count > 0).ToDictionary(f => f.Key, f => f.Value.ToList()),
+            RoleStats = _roleStats.Where(s => s.Value.Count > 0).ToDictionary(s => s.Key, s => new Dictionary<Guid, RoleStats>(s.Value)),
             Links = _links.Where(l => l.Value.Count > 0).ToDictionary(l => l.Key, l => l.Value.ToList()),
         };
 
@@ -506,12 +620,22 @@ public sealed class MiniGameSession
             if (list is not null && _rosters.TryGetValue(gameId, out var roster))
                 _forced[gameId] = list.Where(roster.Contains).ToHashSet();
 
+        foreach (var (gameId, list) in state.RequiredMain ?? new())
+            if (list is not null && _rosters.TryGetValue(gameId, out var roster))
+                _requiredMain[gameId] = list.Where(roster.Contains).ToHashSet();
+
+        foreach (var (gameId, stats) in state.RoleStats ?? new())
+            if (MiniGames.Find(gameId) is not null && stats is not null)
+                _roleStats[gameId] = stats.Where(s => s.Value is { IsEmpty: false }).ToDictionary(s => s.Key, s => s.Value);
+
         // Les parties ne sont reprises que si elles correspondent exactement aux joueurs inscrits.
-        foreach (var game in (state.RandomFive?.Games ?? new()).Concat<TeamSetup>(state.Dodgeball?.Games ?? new()))
+        foreach (var game in (state.RandomFive?.Games ?? new()).Concat(state.ClassicFive?.Games ?? new()).Concat<TeamSetup>(state.Dodgeball?.Games ?? new()))
             game.MigrateRecordings();
 
         if (state.RandomFive is { } five && five.Games.Count > 0 && SameSet(five.AllPlayers, Roster(MiniGames.RandomFiveId)))
             RandomFive = five;
+        if (state.ClassicFive is { } classic && classic.Games.Count > 0 && SameSet(classic.AllPlayers, Roster(MiniGames.ClassicFiveId)))
+            ClassicFive = classic;
 
         if (state.Clash is { } clash && clash.Games.Count > 0 && SameSet(clash.AllPlayers, Roster(MiniGames.ClashId)))
             Clash = clash;
@@ -545,6 +669,7 @@ public sealed class MiniGameSession
         public Dictionary<string, string>? ActiveByCategory { get; set; }
         public Dictionary<string, List<Guid>>? Rosters { get; set; }
         public MatchSet<TeamSetup>? RandomFive { get; set; }
+        public MatchSet<TeamSetup>? ClassicFive { get; set; }
         public MatchSet<ClashTeamSetup>? Clash { get; set; }
         public MatchSet<ClashTeamSetup>? ClashAram { get; set; }
         public MatchSet<DodgeballSetup>? Dodgeball { get; set; }
@@ -552,6 +677,8 @@ public sealed class MiniGameSession
         public List<Guid>? TournamentRecorded { get; set; }
         public Dictionary<string, Dictionary<Guid, int>>? Played { get; set; }
         public Dictionary<string, List<Guid>>? Forced { get; set; }
+        public Dictionary<string, List<Guid>>? RequiredMain { get; set; }
+        public Dictionary<string, Dictionary<Guid, RoleStats>>? RoleStats { get; set; }
         public Dictionary<string, List<PlayerPair>>? Links { get; set; }
     }
 }

@@ -1,0 +1,33 @@
+/* Rôle du joueur dans la partie, coloré selon qu'il s'agit de son rôle principal, secondaire ou d'un hors rôle. */
+.role-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    padding: 0.08rem 0.4rem;
+    border-radius: 2px;
+    border: 1px solid;
+}
+
+.fit-main {
+    color: var(--lol-accent-strong);
+    background: rgba(200, 155, 60, 0.18);
+    border-color: var(--lol-gold-2);
+}
+
+.fit-secondary {
+    color: var(--lol-blue-2);
+    border-color: var(--lol-blue-3);
+}
+
+.fit-unknown {
+    color: var(--bs-secondary-color);
+    border-color: var(--bs-border-color);
+}
+
+.fit-offrole {
+    color: #e8a33d;
+    border-color: #9a6a1f;
+}

@@ -8,6 +8,14 @@
                        Disabled="@(Rows.Count == 0)" OnConfirm="ResetAsync" />
     </div>
 
+    @if (Rows.Count > 0 && Session.HasRoleStats(GameId))
+    {
+        <p class="roles-legend">
+            Rôles joués : <span class="r-main">principal</span> · <span class="r-second">secondaire</span> · <span class="r-off">hors rôle</span>.
+            Ceux qui ont le plus joué secondaire ou hors rôle passent en priorité sur leur rôle principal.
+        </p>
+    }
+
     @if (Rows.Count == 0)
     {
         <p class="empty">
@@ -17,7 +25,8 @@
     else
     {
         var max = Rows.Max(r => r.Count);
-        <ul class="participation-list">
+        var withRoles = Session.HasRoleStats(GameId);
+        <ul class="participation-list @(withRoles ? "with-roles" : null)">
             @foreach (var (player, count) in Rows)
             {
                 var tier = Ranks.Find(player.RankTier);
@@ -33,6 +42,15 @@
                     <span class="p-name">@MiniGames.DisplayName(player)</span>
                     <span class="p-bar"><span style="width: @((100 * count / max).ToString())%"></span></span>
                     <span class="p-count">@count</span>
+                    @if (withRoles)
+                    {
+                        var stats = Session.RoleStatsOf(GameId, player.Id);
+                        <span class="p-roles" title="Parties à son rôle principal · à son rôle secondaire · hors rôle">
+                            <span class="r-main">@stats.Main</span>
+                            <span class="r-second">@stats.Secondary</span>
+                            <span class="r-off">@stats.OffRole</span>
+                        </span>
+                    }
                 </li>
             }
         </ul>

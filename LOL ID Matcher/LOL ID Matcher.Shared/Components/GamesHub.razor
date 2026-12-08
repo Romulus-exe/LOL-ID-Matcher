@@ -52,7 +52,9 @@
                     <DodgeballGame Players="players" OnChanged="StateHasChanged" />
                     break;
                 case MiniGames.RandomFiveId:
-                    <RandomFiveGame Players="players" OnChanged="StateHasChanged" />
+                case MiniGames.ClassicFiveId:
+                    @* @key : un composant neuf par jeu (états en cours non partagés). *@
+                    <RandomFiveGame @key="current.Id" GameId="@current.Id" Players="players" OnChanged="StateHasChanged" />
                     break;
                 case MiniGames.ClashId:
                 case MiniGames.ClashAramId:

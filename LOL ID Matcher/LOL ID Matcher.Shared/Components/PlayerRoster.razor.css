@@ -109,6 +109,26 @@
             opacity: 1;
         }
 
+    .roster-chip .main-role {
+        display: inline-flex;
+        border: 0;
+        background: transparent;
+        padding: 0 0.15rem;
+        color: var(--bs-secondary-color);
+        opacity: 0.4;
+        cursor: pointer;
+        transition: opacity 0.15s ease, color 0.15s ease;
+    }
+
+        .roster-chip .main-role:hover {
+            opacity: 0.85;
+        }
+
+        .roster-chip .main-role.on {
+            color: var(--lol-gold-2);
+            opacity: 1;
+        }
+
     .roster-chip .pin {
         border: 0;
         background: transparent;

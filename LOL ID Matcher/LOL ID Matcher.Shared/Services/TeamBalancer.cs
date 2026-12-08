@@ -12,10 +12,24 @@ public sealed record PlayerPair(Guid A, Guid B)
 
 /// <summary>Résultat d'une répartition en parties (deux équipes chacune).</summary>
 /// <param name="BrokenLinks">Liens qu'il a fallu ignorer (pas assez de joueurs seuls pour compléter les équipes).</param>
+/// <param name="Roles">Rôle attribué à chaque joueur sur le terrain (vide si les rôles ne sont pas demandés).</param>
 public sealed record TeamDraw(
     List<(List<Guid> TeamA, List<Guid> TeamB)> Games,
     List<Guid> Reserve,
-    List<PlayerPair> BrokenLinks);
+    List<PlayerPair> BrokenLinks,
+    Dictionary<Guid, string> Roles);
+
+/// <summary>Attribution des rôles dans des équipes de 5 (5v5 Aléatoire).</summary>
+/// <param name="Roles">Rôles du joueur, du principal au secondaire (codes de <see cref="LOL_ID_Matcher.Shared.Services.Roles"/>).</param>
+/// <param name="Weight">
+/// Multiplicateur (≥ 1) du coût d'un rôle non principal pour ce joueur : plus il a déjà joué secondaire ou hors rôle,
+/// plus on évite de le refaire.
+/// </param>
+/// <param name="RequireMain">Joueurs qui doivent absolument jouer leur rôle principal.</param>
+public sealed record RolePreferences(
+    Func<Guid, IReadOnlyList<string>> Roles,
+    Func<Guid, int>? Weight = null,
+    IReadOnlyCollection<Guid>? RequireMain = null);
 
 /// <summary>Résultat d'une composition Clash : équipes de 5 avec le rôle de chacun.</summary>
 public sealed record ClashDraw(
@@ -64,16 +78,27 @@ public static class TeamBalancer
         Func<Guid, int>? played = null,
         IReadOnlyCollection<Guid>? forced = null,
         IEnumerable<PlayerPair>? links = null,
-        IReadOnlyCollection<Guid>? avoidTeamA = null)
+        IReadOnlyCollection<Guid>? avoidTeamA = null,
+        RolePreferences? roles = null)
     {
         var capacities = games.SelectMany(g => new[] { g.SizeA, g.SizeB }).ToArray();
         var units = BuildUnits(players, capacities, score, played, forced, links, out var broken);
 
-        // Une partie = deux équipes : son coût est l'écart de points entre elles.
+        // Rôles (équipes de 5 seulement) : coût de chaque rôle pour chaque joueur, calculé une fois.
+        var rows = roles is null ? null : RoleRows(players, roles);
+
+        // Une partie = deux équipes : son coût est l'écart de points entre elles, plus le coût des rôles.
         var groups = Enumerable.Range(0, games.Count).Select(g => new[] { 2 * g, 2 * g + 1 }).ToArray();
         int Score(Guid id) => score?.Invoke(id) ?? 0;
-        long GameCost(int g, List<Guid>[] teams) =>
-            Math.Abs(teams[2 * g].Sum(Score) - teams[2 * g + 1].Sum(Score));
+        long GameCost(int g, List<Guid>[] teams)
+        {
+            var cost = (long)Math.Abs(teams[2 * g].Sum(Score) - teams[2 * g + 1].Sum(Score));
+            if (rows is not null)
+                foreach (var team in new[] { teams[2 * g], teams[2 * g + 1] })
+                    if (team.Count == ClashTeamSize)
+                        cost += BestAssignment(team, rows).Cost;
+            return cost;
+        }
 
         var results = Search(units, capacities, groups, GameCost);
         var chosen = Pick(results, r =>
@@ -81,7 +106,52 @@ public static class TeamBalancer
 
         var teams = Teams(units, chosen, capacities.Length, out var reserve);
         var draw = Enumerable.Range(0, games.Count).Select(g => (teams[2 * g], teams[2 * g + 1])).ToList();
-        return new TeamDraw(draw, reserve, broken);
+        var assigned = new Dictionary<Guid, string>();
+        if (rows is not null)
+            foreach (var team in teams.Where(t => t.Count == ClashTeamSize))
+                foreach (var (id, role) in RolesFrom(team, BestAssignment(team, rows).Permutation))
+                    assigned[id] = role;
+        return new TeamDraw(draw, reserve, broken, assigned);
+    }
+
+    /// <summary>Unité de coût d'un rôle en 5v5 (points d'élo) : un rôle secondaire « vaut » 100 points d'écart entre équipes.</summary>
+    private const int FiveVsFiveRoleWeight = 100;
+
+    /// <summary>Rôle principal obligatoire non respecté : passe avant l'équilibre, mais après l'équité de la réserve.</summary>
+    private const int RequiredMainPenalty = 1_000_000;
+
+    /// <summary>
+    /// Rôles d'une équipe de 5 (après un échange manuel, par exemple), avec les mêmes préférences que le tirage.
+    /// </summary>
+    public static Dictionary<Guid, string> AssignRoles(IReadOnlyList<Guid> team, RolePreferences roles)
+    {
+        if (team.Count != ClashTeamSize)
+            return new Dictionary<Guid, string>();
+        var rows = RoleRows(team, roles);
+        return RolesFrom(team, BestAssignment(team, rows).Permutation);
+    }
+
+    private static Dictionary<Guid, int[]> RoleRows(IEnumerable<Guid> players, RolePreferences prefs) =>
+        players.Distinct().ToDictionary(id => id, id =>
+        {
+            var playerRoles = prefs.Roles(id);
+            var weight = Math.Max(1, prefs.Weight?.Invoke(id) ?? 1);
+            var required = prefs.RequireMain?.Contains(id) == true && playerRoles.Count > 0;
+            return Roles.All.Select(r =>
+            {
+                var fit = Fit(playerRoles, r.Code);
+                if (required && fit != RoleFit.Main)
+                    return RequiredMainPenalty;
+                return RoleCost(fit) * FiveVsFiveRoleWeight * weight;
+            }).ToArray();
+        });
+
+    private static Dictionary<Guid, string> RolesFrom(IReadOnlyList<Guid> team, int[] permutation)
+    {
+        var assignment = new Dictionary<Guid, string>();
+        for (var i = 0; i < team.Count && i < ClashTeamSize; i++)
+            assignment[team[i]] = Roles.All[permutation[i]].Code;
+        return assignment;
     }
 
     // ================= Clash : équipes de 5 avec un rôle chacun =================
@@ -169,21 +239,27 @@ public static class TeamBalancer
         return (best, assignment);
     }
 
-    private static int BestRoleCost(List<Guid> team, Dictionary<Guid, int[]> rows)
+    private static int BestRoleCost(List<Guid> team, Dictionary<Guid, int[]> rows) =>
+        team.Count == 0 ? 0 : (int)BestAssignment(team, rows).Cost;
+
+    /// <summary>Meilleure permutation des 5 rôles pour cette équipe selon la table de coûts.</summary>
+    private static (long Cost, int[] Permutation) BestAssignment(IReadOnlyList<Guid> team, Dictionary<Guid, int[]> rows)
     {
-        if (team.Count == 0)
-            return 0;
         var teamRows = team.Select(id => rows[id]).ToArray();
-        var best = int.MaxValue;
+        var best = long.MaxValue;
+        var bestPermutation = RolePermutations[0];
         foreach (var permutation in RolePermutations)
         {
-            var cost = 0;
+            long cost = 0;
             for (var i = 0; i < teamRows.Length && i < ClashTeamSize; i++)
                 cost += teamRows[i][permutation[i]];
             if (cost < best)
+            {
                 best = cost;
+                bestPermutation = permutation;
+            }
         }
-        return best;
+        return (best, bestPermutation);
     }
 
     /// <summary>Rôle donné par rapport aux rôles du joueur.</summary>

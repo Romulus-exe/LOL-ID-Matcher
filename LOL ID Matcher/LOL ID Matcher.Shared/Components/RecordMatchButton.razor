@@ -21,9 +21,12 @@
     [Parameter, EditorRequired] public TeamSetup Match { get; set; } = new();
     [Parameter] public EventCallback OnChanged { get; set; }
 
+    /// <summary>Jeux avec rôles : principal, secondaire ou hors rôle de chaque joueur dans cette composition.</summary>
+    [Parameter] public Func<TeamSetup, IReadOnlyDictionary<Guid, RoleFit>>? Fits { get; set; }
+
     private async Task RecordAsync()
     {
-        Session.RecordMatch(GameId, Match);
+        Session.RecordMatch(GameId, Match, Fits?.Invoke(Match));
         await OnChanged.InvokeAsync();
     }
 
